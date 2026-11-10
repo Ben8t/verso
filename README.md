@@ -11,7 +11,7 @@ npm ci
 cargo run --locked
 ```
 
-Build an optimized, self-contained app with `zsh scripts/bundle.sh`; use `zsh scripts/bundle.sh debug` for a development build. The app bundles a checksum-verified official Node 24 runtime and only production npm dependencies, so running it needs no Node, Homebrew, Rust, or checkout. `VERSO_NODE` can override its bundled runtime during development.
+Build an optimized, self-contained app with `zsh scripts/bundle.sh`; use `zsh scripts/bundle.sh debug` for a development build. The app icon is built from `assets/app-icon.png` into all macOS sizes by `scripts/icon.swift`. The app bundles a checksum-verified official Node 24 runtime and only production npm dependencies, so running it needs no Node, Homebrew, Rust, or checkout. `VERSO_NODE` can override its bundled runtime during development.
 
 Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 checksum in `dist`. Drag **Verso** into **Applications** and launch it there. The build targets the current Mac architecture. Signing is ad-hoc by default, with `VERSO_SIGN_IDENTITY` available for a signing identity. Apple notarization is a separate distribution step and is not included. Replacing the app preserves drafts and Keychain sign-in.
 

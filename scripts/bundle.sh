@@ -41,7 +41,7 @@ cp "$node_root/LICENSE" "$resources/runtime/LICENSE"
 print "$node_version" > "$resources/runtime/VERSION"
 cp packaging/Info.plist "$bundle/Contents/Info.plist"
 cp assets/fonts/LICENSE.txt "$resources/Geist-LICENSE.txt"
-swift -module-cache-path "$cache/swift" scripts/icon.swift "$cache/Verso.iconset"
+swift -module-cache-path "$cache/swift" scripts/icon.swift assets/app-icon.png "$cache/Verso.iconset"
 iconutil -c icns "$cache/Verso.iconset" -o "$resources/Verso.icns"
 plutil -lint "$bundle/Contents/Info.plist"
 
