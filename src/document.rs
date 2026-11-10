@@ -1,0 +1,489 @@
+use serde::{Deserialize, Serialize};
+use std::{ops::Range, path::Path};
+use uuid::Uuid;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Alternative {
+    pub id: String,
+    pub range: Range<usize>,
+    pub current: String,
+    pub choices: Vec<String>,
+    pub detached: bool,
+    #[serde(default)]
+    pub active: usize,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Draft {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub alternatives: Vec<Alternative>,
+    pub dimmed: Vec<Range<usize>>,
+    pub stash: Vec<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Library {
+    pub version: u32,
+    pub active: usize,
+    pub drafts: Vec<Draft>,
+    #[serde(default)]
+    pub pending: Option<Pending>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Pending {
+    pub id: String,
+    pub draft: String,
+    pub text: String,
+    pub range: Range<usize>,
+    pub instruction: String,
+}
+
+impl Pending {
+    pub fn request(&self) -> serde_json::Value {
+        serde_json::json!({"id":self.id,"method":"suggest","documentId":self.draft,"text":self.text,"selected":self.text.get(self.range.clone()).unwrap_or(""),"instruction":self.instruction})
+    }
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        let mut draft = Draft::new("A little room to think");
+        draft.text = "Good writing needs a little room. Room to try a thought, turn it over, and find the words that feel like your own.\n\nSometimes the first sentence is only a way into the second. Keep it nearby. You might come back to it.\n\nThis is a place for the almost-right words, the surprising detours, and the ideas you aren't ready to let go of.\n\nTake your time. There is more than one way to say it.".into();
+        let start = draft.text.find("a little room").unwrap();
+        draft.add_alternative(
+            start..start + "a little room".len(),
+            "space to breathe".into(),
+        );
+        draft.add_alternative(
+            start..start + "a little room".len(),
+            "a quiet corner".into(),
+        );
+        draft.stash.push(
+            "A draft is a conversation with yourself. Leave a little space for an answer.".into(),
+        );
+        Self {
+            version: 1,
+            active: 0,
+            drafts: vec![draft],
+            pending: None,
+        }
+    }
+}
+
+impl Library {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let library: Self =
+            serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        if library.version != 1
+            || library.drafts.is_empty()
+            || library.active >= library.drafts.len()
+        {
+            return Err("The saved library has an unsupported format".into());
+        }
+        Ok(library)
+    }
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+        let temporary = path.with_extension("json.tmp");
+        let data = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        let mut file = std::fs::File::create(&temporary).map_err(|e| e.to_string())?;
+        file.write_all(&data)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        std::fs::rename(temporary, path).map_err(|e| e.to_string())
+    }
+    pub fn draft(&self) -> &Draft {
+        &self.drafts[self.active]
+    }
+    pub fn draft_mut(&mut self) -> &mut Draft {
+        &mut self.drafts[self.active]
+    }
+}
+
+impl Draft {
+    pub fn new(title: &str) -> Self {
+        Self {
+            id: Uuid::new_v4().to_string(),
+            title: title.into(),
+            text: String::new(),
+            alternatives: vec![],
+            dimmed: vec![],
+            stash: vec![],
+        }
+    }
+    pub fn add_alternative(&mut self, range: Range<usize>, choice: String) {
+        if range.is_empty() || self.text.get(range.clone()).is_none() || choice.trim().is_empty() {
+            return;
+        }
+        if let Some(group) = self
+            .alternatives
+            .iter_mut()
+            .find(|a| !a.detached && a.range == range)
+        {
+            if choice != group.current && !group.choices.contains(&choice) {
+                group.choices.push(choice);
+            }
+        } else {
+            self.alternatives.push(Alternative {
+                id: Uuid::new_v4().to_string(),
+                current: self.text[range.clone()].into(),
+                range,
+                choices: vec![choice],
+                detached: false,
+                active: 0,
+            });
+        }
+    }
+    pub fn replace(&mut self, range: Range<usize>, value: &str) -> bool {
+        if self.text.get(range.clone()).is_none() {
+            return false;
+        }
+        let mut text = self.text.clone();
+        text.replace_range(range, value);
+        self.edit(text);
+        true
+    }
+    pub fn choose(&mut self, id: &str, index: usize) -> bool {
+        let Some(group) = self
+            .alternatives
+            .iter()
+            .find(|a| a.id == id && !a.detached)
+            .cloned()
+        else {
+            return false;
+        };
+        let Some(choice) = group.choices.get(index).cloned() else {
+            return false;
+        };
+        if self.text.get(group.range.clone()) != Some(group.current.as_str()) {
+            return false;
+        }
+        self.replace(group.range.clone(), &choice);
+        let active = self.alternatives.iter_mut().find(|a| a.id == id).unwrap();
+        active.range = group.range.start..group.range.start + choice.len();
+        let previous_slot = group.active.min(group.choices.len());
+        let target_slot = if index < previous_slot {
+            index
+        } else {
+            index + 1
+        };
+        let mut ordered = group.choices;
+        ordered.insert(previous_slot, group.current);
+        ordered.remove(target_slot);
+        active.current = choice;
+        active.choices = ordered;
+        active.active = target_slot;
+        active.detached = false;
+        true
+    }
+    pub fn alternative_at(&self, cursor: usize) -> Option<&Alternative> {
+        self.alternatives
+            .iter()
+            .filter(|a| {
+                !a.detached
+                    && !a.choices.is_empty()
+                    && a.range.contains(&cursor)
+                    && self.text.get(a.range.clone()) == Some(a.current.as_str())
+            })
+            .min_by_key(|a| a.range.len())
+    }
+    /// Cycle the stable ordered alternatives, preserving the caret's character offset.
+    pub fn cycle_at(&mut self, cursor: usize, forward: bool) -> Option<usize> {
+        let group = self.alternative_at(cursor)?.clone();
+        let character = self.text.get(group.range.start..cursor)?.chars().count();
+        let count = group.choices.len() + 1;
+        let current = group.active.min(count - 1);
+        let next = if forward {
+            (current + 1) % count
+        } else {
+            (current + count - 1) % count
+        };
+        let index = if next < current { next } else { next - 1 };
+        if !self.choose(&group.id, index) {
+            return None;
+        }
+        let group = self.alternatives.iter().find(|a| a.id == group.id)?;
+        let character = character.min(group.current.chars().count().saturating_sub(1));
+        Some(
+            group.range.start
+                + group
+                    .current
+                    .char_indices()
+                    .nth(character)
+                    .map(|(i, _)| i)
+                    .unwrap_or(0),
+        )
+    }
+    // Keep edits within a variant in that slot; crossing edits detach it for recovery.
+    pub fn edit(&mut self, text: String) {
+        if text == self.text {
+            return;
+        }
+        let mut start = self
+            .text
+            .bytes()
+            .zip(text.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !self.text.is_char_boundary(start) || !text.is_char_boundary(start) {
+            start -= 1;
+        }
+        let mut suffix = self.text[start..]
+            .bytes()
+            .rev()
+            .zip(text[start..].bytes().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while !self.text.is_char_boundary(self.text.len() - suffix)
+            || !text.is_char_boundary(text.len() - suffix)
+        {
+            suffix -= 1;
+        }
+        let old_end = self.text.len() - suffix;
+        let delta = text.len() as isize - self.text.len() as isize;
+        let inserted = &text[start..text.len() - suffix];
+        let continuation = start == old_end
+            && !inserted.is_empty()
+            && inserted
+                .chars()
+                .all(|c| c.is_alphanumeric() || "_-'".contains(c));
+        let adjust = |r: &mut Range<usize>| -> bool {
+            if r.end <= start && !(continuation && r.end == start) {
+                true
+            } else if r.start >= old_end && !(continuation && r.start == start) {
+                r.start = r.start.saturating_add_signed(delta);
+                r.end = r.end.saturating_add_signed(delta);
+                true
+            } else if start >= r.start && old_end <= r.end {
+                r.end = r.end.saturating_add_signed(delta);
+                r.end > r.start && text.get(r.clone()).is_some()
+            } else {
+                false
+            }
+        };
+        for a in &mut self.alternatives {
+            if !a.detached {
+                if adjust(&mut a.range) {
+                    if let Some(current) = text.get(a.range.clone()).filter(|s| !s.is_empty()) {
+                        a.current = current.into();
+                    } else {
+                        a.detached = true;
+                    }
+                } else {
+                    a.detached = true;
+                }
+            }
+        }
+        self.dimmed.retain_mut(|range| {
+            adjust(range) && range.end > range.start && text.get(range.clone()).is_some()
+        });
+        self.text = text;
+    }
+}
+
+pub fn byte_from_utf16(text: &str, offset: usize) -> usize {
+    let mut units = 0;
+    for (index, ch) in text.char_indices() {
+        if units + ch.len_utf16() > offset {
+            return index;
+        }
+        units += ch.len_utf16();
+    }
+    text.len()
+}
+
+pub fn scoped_range(text: &str, selection: Range<usize>, scope: &str) -> Range<usize> {
+    if !selection.is_empty() {
+        return selection;
+    }
+    let cursor = selection.start.min(text.len());
+    if !text.is_char_boundary(cursor) {
+        return 0..0;
+    }
+    let separator = |c: char| match scope {
+        "Word" => c.is_whitespace(),
+        "Sentence" => ".!?\n".contains(c),
+        _ => c == '\n',
+    };
+    let start = text[..cursor]
+        .char_indices()
+        .rev()
+        .find(|(_, c)| separator(*c))
+        .map(|(i, c)| i + c.len_utf8())
+        .unwrap_or(0);
+    let end = text[cursor..]
+        .char_indices()
+        .find(|(_, c)| separator(*c))
+        .map(|(i, c)| {
+            cursor
+                + i
+                + if scope == "Sentence" && c != '\n' {
+                    c.len_utf8()
+                } else {
+                    0
+                }
+        })
+        .unwrap_or(text.len());
+    let segment = &text[start..end];
+    let trimmed = segment.trim();
+    let leading = segment.len() - segment.trim_start().len();
+    start + leading..start + leading + trimmed.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn arrows_cycle_the_full_ring_in_both_directions() {
+        let mut d = Draft::new("Test");
+        d.text = "A calm day".into();
+        d.add_alternative(2..6, "quiet".into());
+        d.add_alternative(2..6, "lovely".into());
+        let mut caret = 3;
+        for expected in ["A quiet day", "A lovely day", "A calm day"] {
+            caret = d.cycle_at(caret, true).unwrap();
+            assert_eq!(d.text, expected);
+            assert_eq!(caret, 3);
+        }
+        for expected in ["A lovely day", "A quiet day", "A calm day"] {
+            caret = d.cycle_at(caret, false).unwrap();
+            assert_eq!(d.text, expected);
+        }
+        assert!(d.cycle_at(0, true).is_none());
+        assert!(d.cycle_at(6, true).is_none());
+    }
+    #[test]
+    fn cycling_keeps_unicode_carets_inside_shorter_variants() {
+        let mut d = Draft::new("Test");
+        d.text = "Try café.".into();
+        d.add_alternative(4..9, "🪴".into());
+        let caret = d.cycle_at(7, true).unwrap();
+        assert_eq!(d.text, "Try 🪴.");
+        assert_eq!(caret, 4);
+        assert!(d.text.is_char_boundary(caret));
+        assert_eq!(d.cycle_at(caret, false), Some(4));
+        assert_eq!(d.text, "Try café.");
+    }
+    #[test]
+    fn variants_swap_and_follow_edits() {
+        let mut d = Draft::new("Test");
+        d.text = "A quiet day.".into();
+        d.add_alternative(2..7, "lovely".into());
+        let id = d.alternatives[0].id.clone();
+        assert!(d.choose(&id, 0));
+        assert_eq!(d.text, "A lovely day.");
+        assert!(d.choose(&id, 0));
+        assert_eq!(d.text, "A quiet day.");
+        d.edit("What a quiet day.".into());
+        assert_eq!(d.alternatives[0].range, 7..12);
+        d.edit("What a noisy day.".into());
+        assert!(!d.alternatives[0].detached);
+        assert_eq!(d.alternatives[0].current, "noisy");
+        d.edit("What a day.".into());
+        assert!(d.alternatives[0].detached);
+        assert!(!d.choose(&id, 0));
+    }
+    #[test]
+    fn unicode_offsets_and_anchors() {
+        assert_eq!(byte_from_utf16("a🪴é", 3), 5);
+        let mut d = Draft::new("Test");
+        d.text = "café calm".into();
+        d.add_alternative(6..10, "still".into());
+        d.edit("cafè calm".into());
+        assert_eq!(d.alternatives[0].range, 6..10);
+        assert!(!d.alternatives[0].detached);
+        assert_eq!(scoped_range("One. Two!", 6..6, "Sentence"), 5..9);
+    }
+    #[test]
+    fn scopes_cover_words_sentences_and_paragraphs() {
+        let text = "One short thought. A second sentence.\n\nA different paragraph.";
+        let caret = text.find("short").unwrap() + 2;
+        assert_eq!(&text[scoped_range(text, caret..caret, "Word")], "short");
+        assert_eq!(
+            &text[scoped_range(text, caret..caret, "Sentence")],
+            "One short thought."
+        );
+        assert_eq!(
+            &text[scoped_range(text, caret..caret, "Paragraph")],
+            "One short thought. A second sentence."
+        );
+        assert_eq!(scoped_range(text, 4..9, "Paragraph"), 4..9);
+    }
+    #[test]
+    fn dim_ranges_do_not_leak_to_other_words() {
+        let mut d = Draft::new("Test");
+        d.text = "one two".into();
+        d.dimmed.push(4..7);
+        d.edit("zero one two".into());
+        assert_eq!(d.dimmed, vec![9..12]);
+        d.edit("zero one three".into());
+        assert_eq!(d.dimmed, vec![9..14]);
+        d.edit("zero four".into());
+        assert!(d.dimmed.is_empty());
+    }
+    #[test]
+    fn editing_a_variant_keeps_its_alternatives_and_slot() {
+        let mut d = Draft::new("Test");
+        d.text = "A quiet day.".into();
+        d.add_alternative(2..7, "calm".into());
+        d.edit("A quietly day.".into());
+        assert_eq!(d.alternatives[0].current, "quietly");
+        assert_eq!(d.alternatives[0].range, 2..9);
+        let caret = d.cycle_at(3, true).unwrap();
+        assert_eq!(d.text, "A calm day.");
+        d.edit("A calmer day.".into());
+        assert_eq!(d.alternatives[0].active, 1);
+        assert_eq!(d.alternatives[0].current, "calmer");
+        d.cycle_at(caret, false);
+        assert_eq!(d.text, "A quietly day.");
+        d.edit("A very quietly day.".into());
+        assert_eq!(d.alternatives[0].range, 7..14);
+    }
+    #[test]
+    fn arbitrary_unicode_edits_leave_only_valid_attached_ranges() {
+        let text = "A café 🪴 day.\nAnother thought.";
+        let boundaries: Vec<_> = text
+            .char_indices()
+            .map(|(i, _)| i)
+            .chain([text.len()])
+            .collect();
+        for &start in &boundaries {
+            for &end in boundaries.iter().filter(|&&end| end >= start) {
+                for replacement in ["", "x", "é🪴 "] {
+                    let mut draft = Draft::new("Test");
+                    draft.text = text.into();
+                    for phrase in ["café", "🪴", "Another thought"] {
+                        let i = text.find(phrase).unwrap();
+                        draft.add_alternative(i..i + phrase.len(), "another version".into());
+                    }
+                    draft.dimmed.push(2..text.len());
+                    let mut edited = text.to_string();
+                    edited.replace_range(start..end, replacement);
+                    draft.edit(edited.clone());
+                    assert_eq!(draft.text, edited);
+                    for group in &draft.alternatives {
+                        assert_eq!(group.choices, vec!["another version"]);
+                        if !group.detached {
+                            assert!(!group.current.is_empty());
+                            assert_eq!(
+                                draft.text.get(group.range.clone()),
+                                Some(group.current.as_str())
+                            );
+                        }
+                    }
+                    for range in &draft.dimmed {
+                        assert!(range.end > range.start);
+                        assert!(draft.text.get(range.clone()).is_some());
+                    }
+                }
+            }
+        }
+    }
+}

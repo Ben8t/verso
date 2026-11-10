@@ -1,0 +1,12 @@
+Verso for macOS 13.5 or later
+
+Drag Verso into Applications, then open it from Applications.
+The app includes its writing agent and Node runtime. No Homebrew, Rust,
+Node installation, or developer checkout is needed to run it.
+
+This local build is ad-hoc signed. It has not been notarized by Apple.
+If macOS blocks a downloaded copy, use System Settings > Privacy & Security > Open Anyway.
+
+Drafts live in ~/Library/Application Support/Verso.
+ChatGPT sign-in is stored separately in your macOS Keychain.
+Installing or replacing the app preserves both.

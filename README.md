@@ -1,0 +1,76 @@
+# Verso
+
+A native macOS writing app built with Rust and GPUI, inspired by [Jason Fried’s Write_On](https://x.com/jasonfried/status/2105403067793584590). Explore alternative words, sentences, and paragraphs without throwing away the almost-right version.
+
+## Run
+
+Building from source requires macOS 13.5+, Xcode command line tools, Rust 1.95+, and Node.js 24+. GPUI uses Metal with runtime shader compilation; the separate Xcode Metal compiler download is not required.
+
+```sh
+npm ci
+cargo run --locked
+```
+
+Build an optimized, self-contained app with `zsh scripts/bundle.sh`; use `zsh scripts/bundle.sh debug` for a development build. The app bundles a checksum-verified official Node 24 runtime and only production npm dependencies, so running it needs no Node, Homebrew, Rust, or checkout. `VERSO_NODE` can override its bundled runtime during development.
+
+Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 checksum in `dist`. Drag **Verso** into **Applications** and launch it there. The build targets the current Mac architecture. Signing is ad-hoc by default, with `VERSO_SIGN_IDENTITY` available for a signing identity. Apple notarization is a separate distribution step and is not included. Replacing the app preserves drafts and Keychain sign-in.
+
+## Writing
+
+- The draft opens by itself, with a white canvas, black monospace text, and quiet controls. Select text or place the caret in an existing alternative to open its context panel. **Esc** dismisses panels; clicking elsewhere closes the alternatives panel. The text column stays in place as panels open.
+- Choose Word, Sentence, or Paragraph in the context panel. An explicit text selection takes precedence. Add a phrasing with **+ add** or Return.
+- Write another phrasing and choose **+ add**. Click any saved alternative to swap it into the draft; the previous wording takes its place.
+- Passages with alternatives have a fine violet underline and small dots beneath them in both editing and reading views. The filled dot marks the current wording. Click a hollow dot to swap in an alternative, or the filled dot to open its context. With the caret inside a passage, **← / →** cycle backward/forward through its alternatives, preserving the caret's character position. Modified arrows retain normal text navigation and selection.
+- **dim** fades a selected passage while editing and reading. Click dim again on the same passage to restore it. Dimming preserves the text and export includes it.
+- Editing the current wording keeps its alternatives attached. If an edit removes or crosses the whole passage, its saved wording remains accessible in Overflow.
+- **Stash** moves a selected passage beside the draft. **Return to draft** appends it at the end.
+- **read** switches to a preview. **overflow** opens the stash only when needed. The **···** control opens the draft list.
+- **copy ↗** copies the title and draft as Markdown. You can paste existing text into any draft.
+- **File → Open Text or Markdown** imports an existing file as a new draft. **File → Export Markdown** saves the draft to a file.
+- Drafts, alternatives, dimmed passages, and the stash autosave locally.
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘N | New draft |
+| ⌘S | Save locally |
+| ⌘O | Import text or Markdown |
+| ⌘⇧S | Export Markdown |
+| ⌘Return | Suggest alternatives |
+| ⌘⇧R | Read/edit |
+| ⌘⌥Z | Undo a writing action |
+| ⌘Z / ⌘⇧Z | Native text undo/redo |
+
+## Writing partner
+
+Choose **Sign in with ChatGPT**. Pi’s `openai-codex` provider performs browser OAuth using your ChatGPT subscription and automatically refreshes credentials. Verso stores its own credentials in macOS Keychain under `app.verso.providers`; it does not read another app’s auth files. API keys are not required. **Sign out** deletes Verso’s credential.
+
+The provider’s model catalog supplies the default model; set `VERSO_MODEL` to select another catalog model. Provider availability and subscription limits still apply. A model catalog entry does not guarantee account access. The integration uses Pi’s existing Codex subscription provider, which Pi labels legacy; a distributed product should migrate to the newer [Sign in with ChatGPT integration](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
+
+Pi Durable owns inference, transcripts, retries, cancellation, and recovery. Each draft gets a SQLite conversation. A request ID and its source selection are saved before submission, so reopening Verso can reattach to the same submission. If the draft changes while a suggestion is running, the returned suggestions go to the stash instead of replacing text. AI suggestions are always reviewed before use. No filesystem or shell tools are exposed to the writing agent.
+
+Live OAuth and paid inference require your account and are not exercised by automated tests.
+
+## Storage and architecture
+
+`~/Library/Application Support/Verso/library.json` contains the writing library. Saves write and sync a temporary file, then rename it over the library. An unreadable or unsupported library is preserved and autosaving is disabled, with an error in the status bar. `agent-<draft-id>.sqlite` files contain Pi Durable transcripts. A file lock prevents two app instances writing simultaneously.
+
+Set `VERSO_DATA_DIR` to use an isolated library (useful for development). Draft text supplied to the AI provider leaves the Mac only when you ask for suggestions.
+
+- `src/document.rs`: writing model, UTF-16/UTF-8 selection conversion, anchor adjustment, swaps, storage.
+- `src/main.rs`: native GPUI workspace and editing interactions.
+- `src/workspace.rs`: quiet writing canvas and contextual panels.
+- `src/markers.rs`: glyph-aligned underlines and interactive alternative dots.
+- `src/agent.rs`: child-process JSON-lines transport.
+- `agent/main.ts`: subscription OAuth, Keychain credential store, request routing.
+- `agent/runtime.ts`: Pi Durable harness and SQLite persistence.
+
+```sh
+cargo test --locked
+npm ci
+npm run check
+npm test
+```
+
+Tests cover Unicode anchors, editable alternative slots, alternative swaps, stale selections, dimmed passages, provider-output validation, SQLite reopen/idempotent inference, and recovery after killing a process during inference using Pi’s faux provider. Rich text and notarized standalone distribution are not implemented.
+
+Primary integration references: [GPUI](https://www.gpui.rs/), [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable), [Pi model/auth APIs](https://github.com/earendil-works/pi/tree/main/packages/ai), [OpenAI authentication](https://learn.chatgpt.com/docs/app-server#auth-endpoints).

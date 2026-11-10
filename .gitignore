@@ -1,0 +1,9 @@
+/target/
+/node_modules/
+/dist/
+/.verso/
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
