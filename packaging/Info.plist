@@ -4,7 +4,7 @@
   <key>CFBundleName</key><string>Verso</string>
   <key>CFBundleDisplayName</key><string>Verso</string>
   <key>CFBundleIdentifier</key><string>app.verso.writer</string>
-  <key>CFBundleVersion</key><string>8</string>
+  <key>CFBundleVersion</key><string>10</string>
   <key>CFBundleShortVersionString</key><string>0.3.4</string>
   <key>CFBundleExecutable</key><string>verso</string>
   <key>CFBundleIconFile</key><string>Verso</string>
