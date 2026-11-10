@@ -270,6 +270,7 @@ impl Render for Verso {
             .text_color(rgb(INK))
             .font_family("Menlo")
             .on_action(cx.listener(Self::save))
+            .on_action(cx.listener(Self::save_file_as))
             .on_action(cx.listener(Self::new_draft))
             .on_action(cx.listener(Self::explore))
             .on_action(cx.listener(Self::toggle_reading))
@@ -281,6 +282,7 @@ impl Render for Verso {
             .on_action(cx.listener(Self::open_alternative))
             .on_action(cx.listener(Self::ai_suggestion))
             .on_action(cx.listener(Self::dim_passage))
+            .on_action(cx.listener(Self::remove_highlight))
             .on_action(cx.listener(Self::toggle_lab))
             .child(
                 div()
@@ -290,7 +292,17 @@ impl Render for Verso {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(caption(format!("{words} words  {characters} chars")))
+                    .child(div().w(px(430.)).overflow_hidden().child(caption(
+                        if let Some(source) = &draft.source_file {
+                            format!(
+                                "{}{} · {words} words",
+                                source.name(),
+                                if source.is_dirty(draft) { " •" } else { "" }
+                            )
+                        } else {
+                            format!("{words} words  {characters} chars")
+                        },
+                    )))
                     .child(
                         pill("drafts", "···")
                             .py_0()

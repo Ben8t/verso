@@ -1,37 +1,13 @@
 use crate::*;
 use document::{LabMark, LabProposal};
 
-const CHECKS: [(&str, &str, &str); 6] = [
-    (
-        "fix",
-        "Fix punctuation and typos",
-        "Preview spelling and punctuation corrections before applying them.",
-    ),
-    (
-        "weak",
-        "Mark the weakest sentences",
-        "Find the few sentences that feel vague, repetitive, or underdeveloped.",
-    ),
-    (
-        "long",
-        "Mark sentences that run long",
-        "Find sentences that would be easier to follow if shortened or split.",
-    ),
-    (
-        "convoluted",
-        "Mark convoluted sentences",
-        "Find tangled syntax, nested clauses, and unclear references.",
-    ),
-    (
-        "tone",
-        "Mark words that don’t fit the tone",
-        "Find words and phrases that clash with the voice of the draft.",
-    ),
-    (
-        "filler",
-        "Mark hedges and filler",
-        "Find unnecessary qualifiers, redundancy, and words that add little.",
-    ),
+const CHECKS: [(&str, &str); 6] = [
+    ("fix", "Fix punctuation and typos"),
+    ("weak", "Mark the weakest sentences"),
+    ("long", "Mark sentences that run long"),
+    ("convoluted", "Mark convoluted sentences"),
+    ("tone", "Mark words that don’t fit the tone"),
+    ("filler", "Mark hedges and filler"),
 ];
 const TRIMS: [(u8, &str); 5] = [
     (0, "Original"),
@@ -56,6 +32,21 @@ impl Verso {
     }
 
     fn run_lab(&mut self, task: &str, reduction: Option<u8>, cx: &mut Context<Self>) {
+        if task != "fix" && task != "trim" && self.library.draft().has_lab_check(task) {
+            self.checkpoint();
+            self.library.draft_mut().toggle_lab_check(task);
+            self.lab_open = false;
+            let visible = self.library.draft().lab_check_visible(task);
+            self.persist();
+            self.status = if visible {
+                "Highlights shown in the draft."
+            } else {
+                "Highlights hidden. Click the same check to show them again."
+            }
+            .into();
+            cx.notify();
+            return;
+        }
         if self.pending.is_some() {
             return;
         }
@@ -93,6 +84,9 @@ impl Verso {
         self.send(self.pending.as_ref().unwrap().request());
         if self.pending.is_some() {
             self.status = "The Lab is reading your draft…".into();
+            if task != "fix" && task != "trim" {
+                self.lab_open = false;
+            }
         }
         cx.notify();
     }
@@ -191,7 +185,10 @@ impl Verso {
                         !m.range.is_empty()
                             && draft.text.get(m.range.clone()) == Some(m.quote.as_str())
                     }) {
-                        draft.lab_marks = marks;
+                        let kind = pending.task.as_deref().unwrap();
+                        draft.remove_lab_check(kind);
+                        draft.lab_checked.push(kind.into());
+                        draft.lab_marks.extend(marks);
                         self.status = summary;
                     } else {
                         self.status = "The Lab’s marks did not match the draft. Try again.".into();
@@ -218,18 +215,64 @@ impl Verso {
         cx.notify();
     }
 
-    fn jump_to_mark(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mark) = self.library.draft().lab_marks.get(index).cloned() else {
+    pub(crate) fn remove_highlight(
+        &mut self,
+        _: &RemoveHighlight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selection = self.editor.update(cx, |input, cx| {
+            input
+                .selected_text_range(false, window, cx)
+                .map(|s| s.range)
+        });
+        let Some(selection) = selection else {
             return;
         };
-        self.reading = false;
-        self.lab_open = false;
-        self.editor.update(cx, |input, cx| {
-            let position = input.text().offset_to_position(mark.range.start);
-            input.set_cursor_position(position, window, cx);
-            input.focus(window, cx);
-        });
-        self.status = mark.reason;
+        let text = &self.library.draft().text;
+        let range = byte_from_utf16(text, selection.start)..byte_from_utf16(text, selection.end);
+        self.checkpoint();
+        let removed = self.library.draft_mut().remove_lab_marks_at(range);
+        self.persist();
+        self.status = if removed == 0 {
+            "No Lab highlight at this passage."
+        } else {
+            "Highlight removed."
+        }
+        .into();
+        cx.notify();
+    }
+
+    fn remove_lab_check(&mut self, kind: &str, cx: &mut Context<Self>) {
+        self.checkpoint();
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.task.as_deref() == Some(kind))
+        {
+            self.send(json!({"id":"cancel","method":"cancel"}));
+            self.pending = None;
+        }
+        self.library.draft_mut().remove_lab_check(kind);
+        self.persist();
+        self.status = "Highlights removed. Click the check to run it again.".into();
+        cx.notify();
+    }
+
+    fn clear_lab_highlights(&mut self, cx: &mut Context<Self>) {
+        self.checkpoint();
+        if self
+            .pending
+            .as_ref()
+            .and_then(|p| p.task.as_deref())
+            .is_some_and(|task| task != "fix" && task != "trim")
+        {
+            self.send(json!({"id":"cancel","method":"cancel"}));
+            self.pending = None;
+        }
+        self.library.draft_mut().clear_lab_marks();
+        self.persist();
+        self.status = "All highlights removed.".into();
         cx.notify();
     }
 
@@ -254,16 +297,17 @@ impl Verso {
                     .dimmed
                     .iter()
                     .any(|r| r.start <= pair[0] && r.end >= pair[1]);
-                let marked = draft
-                    .lab_marks
-                    .iter()
-                    .any(|m| m.range.start <= pair[0] && m.range.end >= pair[1]);
+                let marked = draft.lab_marks.iter().any(|m| {
+                    draft.lab_check_visible(&m.kind)
+                        && m.range.start <= pair[0]
+                        && m.range.end >= pair[1]
+                });
                 (dim || marked).then(|| {
                     (
                         pair[0]..pair[1],
                         HighlightStyle {
                             color: dim.then(|| rgb(0xb8b6bd).into()),
-                            background_color: marked.then(|| rgba(0xe7d5ac55).into()),
+                            background_color: marked.then(|| rgba(0xf2dd9580).into()),
                             underline: marked.then(|| UnderlineStyle {
                                 thickness: px(1.),
                                 color: Some(rgb(0xb09a6d).into()),
@@ -283,16 +327,15 @@ impl Verso {
         div().id("lab-menu").absolute().bottom_4().left(relative(0.5)).ml(px(-340.)).w(px(680.)).max_h(px(600.))
             .occlude().bg(rgb(PAPER)).border_1().border_color(rgb(LINE)).rounded_lg().shadow_lg()
             .p_3().flex().flex_col().gap_2().text_size(px(13.))
-            .child(div().flex().items_center().justify_between().px_2().py_2().border_b_1().border_color(rgb(LINE))
-                .child(pill("lab-guide", "The Lab guide…").px_0().text_size(px(13.)).on_click(cx.listener(|s, _, _, cx| { s.lab_guide = !s.lab_guide; cx.notify(); })))
-                .child(div().flex().items_center().gap_2()
-                    .child(caption(if self.lab_guide { "click an idea to try it" } else { "what each idea does" }))
-                    .child(pill("close-lab", "×").px_1().on_click(cx.listener(|s, _, _, cx| { s.lab_open = false; cx.notify(); })))))
             .child(div().id("lab-content").min_h_0().overflow_y_scroll().flex().flex_col().gap_1()
-                .children(CHECKS.into_iter().map(|(task, label, help)| {
-                    div().id(task).px_2().py_2().rounded_md().cursor_pointer().hover(|s| s.bg(rgb(LINE)))
-                        .child(if pending_task == Some(task) { format!("{label}  ◌") } else { label.into() })
-                        .when(self.lab_guide, |this| this.child(div().mt_1().text_color(rgb(MUTED)).text_size(px(10.)).line_height(relative(1.5)).child(help)))
+                .children(CHECKS.into_iter().enumerate().map(|(index, (task, label))| {
+                    let cached = task != "fix" && draft.has_lab_check(task);
+                    let active = cached && draft.lab_check_visible(task);
+                    div().id(task).px_2().py_2().rounded_md().cursor_pointer().hover(|s| s.bg(rgb(LINE))).flex().items_center().gap_2()
+                        .child(div().flex_1().child(if pending_task == Some(task) { format!("{label}  ◌") } else { label.into() }))
+                        .when(cached, |this| this.child(div().text_color(rgb(if active { GREEN } else { MUTED })).text_size(px(12.)).child(if active { "✓" } else { "○" }))
+                            .child(pill(("remove-check", index), "×").px_1().py_0().text_color(rgb(MUTED))
+                                .on_click(cx.listener(move |s, _, _, cx| { cx.stop_propagation(); s.remove_lab_check(task, cx); }))))
                         .on_click(cx.listener(move |s, _, _, cx| s.run_lab(task, None, cx)))
                 }))
                 .when_some(draft.lab_proposal.clone(), |this, proposal| {
@@ -303,17 +346,9 @@ impl Verso {
                             .child(pill("apply-correction", "Apply corrections").px_0().text_color(rgb(GREEN)).on_click(cx.listener(|s, _, w, cx| s.apply_lab_correction(w, cx))))
                             .child(pill("discard-correction", "discard").text_color(rgb(MUTED)).on_click(cx.listener(|s, _, _, cx| { s.library.draft_mut().lab_proposal = None; s.persist(); cx.notify(); })))))
                 })
-                .when(!draft.lab_marks.is_empty(), |this| {
-                    this.child(div().mt_2().border_t_1().border_color(rgb(LINE)).pt_2().flex().items_center().justify_between()
-                        .child(caption(format!("{} marked passages · click to find in draft", draft.lab_marks.len())))
-                        .child(pill("clear-marks", "clear marks").py_0().text_size(px(10.)).on_click(cx.listener(|s, _, _, cx| { s.checkpoint(); s.library.draft_mut().lab_marks.clear(); s.persist(); cx.notify(); }))))
-                        .children(draft.lab_marks.iter().cloned().enumerate().map(|(index, mark)| {
-                            div().id(("lab-mark", index)).px_2().py_2().rounded_md().cursor_pointer().hover(|s| s.bg(rgb(LINE)))
-                                .child(div().max_h(px(42.)).overflow_hidden().text_size(px(11.)).child(mark.quote))
-                                .child(div().mt_1().text_size(px(10.)).text_color(rgb(MUTED)).child(mark.reason))
-                                .on_click(cx.listener(move |s, _, w, cx| s.jump_to_mark(index, w, cx)))
-                        }))
-                }))
+                .when(!draft.lab_marks.is_empty() || !draft.lab_checked.is_empty(), |this| this.child(div().flex().justify_end().pt_2()
+                    .child(pill("clear-marks", "Remove all highlights").py_0().text_size(px(10.)).text_color(rgb(MUTED))
+                        .on_click(cx.listener(|s, _, _, cx| s.clear_lab_highlights(cx)))))))
             .child(div().border_t_1().border_color(rgb(LINE)).pt_2().flex().gap_1()
                 .children(TRIMS.into_iter().map(|(reduction, label)| {
                     let ready = reduction == 0 || draft.lab_versions.iter().any(|v| v.reduction == reduction);

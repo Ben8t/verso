@@ -1,6 +1,6 @@
 [package]
 name = "verso"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "A quiet place to explore alternatives in your writing"
 
@@ -9,6 +9,7 @@ gpui = { version = "=0.2.2", features = ["runtime_shaders"] }
 gpui-component = "=0.5.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "=0.10.9"
 uuid = { version = "1", features = ["v4", "serde"] }
 
 [patch.crates-io]

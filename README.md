@@ -26,15 +26,15 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 - **Stash** moves a selected passage beside the draft. **Return to draft** appends it at the end.
 - **read** switches to a preview. **overflow** opens the stash only when needed. The **···** control opens the draft list.
 - **copy ↗** copies the title and draft as Markdown. You can paste existing text into any draft.
-- **File → Open Text or Markdown** imports an existing file as a new draft. **File → Export Markdown** saves the draft to a file.
+- **File → Open Text or Markdown** opens a local file and remembers its location. **⌘S** saves back to that file. **Save As…** (**⌘⇧S**) chooses a new location; an unsaved draft asks for a location on its first save. The filename appears above the draft, with **•** while file edits are unsaved. Text files stay plain text; existing Markdown headings, line endings, and UTF-8 BOMs are preserved. If another app changes the file, Save asks you to use Save As instead of overwriting it. **Export Markdown…** saves a separate copy.
 - Drafts, alternatives, dimmed passages, and the stash autosave locally.
 
 | Shortcut | Action |
 | --- | --- |
 | ⌘N | New draft |
-| ⌘S | Save locally |
+| ⌘S | Save to the current file (choose a location on first save) |
 | ⌘O | Import text or Markdown |
-| ⌘⇧S | Export Markdown |
+| ⌘⇧S | Save As… |
 | ⌘Return | Suggest alternatives |
 | ⌘⇧R | Read/edit |
 | ⌘⌥Z | Undo a writing action |
@@ -42,7 +42,7 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 
 ## Writing partner
 
-The **LAB** button opens a floating menu with six checks: punctuation and typos, weak sentences, long sentences, convoluted sentences, words that clash with the tone, and hedges/filler. The guide explains each check. Marks appear inline while editing and reading; the Lab lists the exact passages and explanations. Click a result to find it in the draft, or clear the marks. Editing a marked passage removes its obsolete mark.
+The **LAB** button opens a compact floating menu with six checks: punctuation and typos, weak sentences, long sentences, convoluted sentences, words that clash with the tone, and hedges/filler. Click a marking check to highlight passages directly in the draft; the menu closes to reveal the text. Click the same check again to hide or show its saved highlights without another AI request. Checks work independently, with a checkmark for visible results and a hollow circle for hidden results. Use **×** beside a check to remove its results, **Remove all highlights** to clear every check, or right-click a passage and choose **Remove highlight**. Editing a marked passage removes its obsolete mark. Highlight visibility persists across restarts and trim versions.
 
 Punctuation and typo corrections are previewed in the Lab before **Apply corrections**. The five trim controls keep an **Original** and approximately **10%**, **20%**, **30%**, or **50%** shorter versions. Saved versions, including their independent edits and annotations, survive restarting. Switching to Original restores its alternative wording and dimmed passages. Lab checks use separate durable conversations and never open the alternatives panel. If the draft changes during a request, stale marks are rejected and returned revisions are saved in Overflow.
 
@@ -65,6 +65,7 @@ Set `VERSO_DATA_DIR` to use an isolated library (useful for development). Draft 
 - `src/workspace.rs`: quiet writing canvas and contextual panels.
 - `src/markers.rs`: glyph-aligned underlines and interactive alternative dots.
 - `src/lab.rs`: floating Lab menu, writing checks, revision previews, and trim controls.
+- `src/files.rs`, `src/file_actions.rs`: local file bindings, native Open/Save/Save As, atomic writes, and external-change detection.
 - `src/agent.rs`: child-process JSON-lines transport.
 - `agent/main.ts`: subscription OAuth, Keychain credential store, request routing.
 - `agent/runtime.ts`: Pi Durable harness and SQLite persistence.

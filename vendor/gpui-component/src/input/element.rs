@@ -1351,6 +1351,23 @@ impl Element for TextElement {
             window.paint_path(path, cx.theme().border.opacity(0.85));
         }
 
+        // GPUI paints text backgrounds separately from glyphs. Keep them below
+        // selections, using the same wrapped lines and scroll origin as text.
+        let mut background_y = mask_offset_y + invisible_top_padding;
+        for (ix, line) in prepaint.last_layout.lines.iter().enumerate() {
+            for (wrapped, shaped) in line.wrapped_lines.iter().enumerate() {
+                let p = point(
+                    origin.x + prepaint.last_layout.line_number_width,
+                    origin.y + background_y + wrapped * line_height,
+                );
+                _ = shaped.paint_background(p, line_height, window, cx);
+            }
+            background_y += line.size(line_height).height;
+            if Some(visible_range.start + ix) == prepaint.current_row {
+                background_y += prepaint.ghost_lines.len() * line_height;
+            }
+        }
+
         // Paint selections
         if window.is_window_active() {
             let secondary_selection = cx.theme().selection.saturation(0.1);

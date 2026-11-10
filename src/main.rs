@@ -1,5 +1,7 @@
 mod agent;
 mod document;
+mod file_actions;
+mod files;
 mod lab;
 mod markers;
 mod workspace;
@@ -26,6 +28,7 @@ actions!(
     [
         Quit,
         Save,
+        SaveAs,
         Explore,
         NewDraft,
         ToggleReading,
@@ -37,6 +40,7 @@ actions!(
         OpenAlternative,
         AiSuggestion,
         DimPassage,
+        RemoveHighlight,
         ToggleLab
     ]
 );
@@ -75,7 +79,7 @@ struct Verso {
     stash_open: bool,
     drafts_open: bool,
     lab_open: bool,
-    lab_guide: bool,
+    saving_file: bool,
     status: String,
     save_error: bool,
     load_error: bool,
@@ -285,6 +289,7 @@ impl Verso {
                 .context_menu_action("Add alternative", Box::new(OpenAlternative))
                 .context_menu_action("AI suggestion", Box::new(AiSuggestion))
                 .context_menu_action("Dim / undim", Box::new(DimPassage))
+                .context_menu_action("Remove highlight", Box::new(RemoveHighlight))
                 .default_value(library.draft().text.clone())
                 .placeholder("Start with a thought…")
         });
@@ -381,7 +386,7 @@ impl Verso {
             stash_open: false,
             drafts_open: false,
             lab_open: false,
-            lab_guide: false,
+            saving_file: false,
             status,
             save_error: false,
             load_error,
@@ -609,17 +614,20 @@ impl Verso {
         self.status = "Exploring a few possibilities…".into();
         cx.notify();
     }
-    fn save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
-        self.persist();
-        cx.notify();
-    }
     fn toggle_reading(&mut self, _: &ToggleReading, window: &mut Window, cx: &mut Context<Self>) {
         self.reading = !self.reading;
         window.focus(&self.focus_handle);
         cx.notify();
     }
     fn undo_operation(&mut self, _: &UndoOperation, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(previous) = self.history.pop() {
+        if let Some(mut previous) = self.history.pop() {
+            // Undo writing changes while retaining the current file binding and
+            // last saved fingerprint, so our own save is not an external edit.
+            for draft in &mut previous.drafts {
+                if let Some(current) = self.library.drafts.iter().find(|d| d.id == draft.id) {
+                    draft.source_file = current.source_file.clone();
+                }
+            }
             self.library = previous;
             self.sync_editor(window, cx);
         }
@@ -689,98 +697,6 @@ impl Verso {
         cx.write_to_clipboard(ClipboardItem::new_string(contents));
         self.status = "Draft copied as Markdown".into();
         cx.notify();
-    }
-    fn import_file(&mut self, _: &ImportFile, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Open a text or Markdown file".into()),
-        });
-        cx.spawn_in(window, async move |view, cx| {
-            let path = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                _ => None,
-            };
-            let Some(path) = path else {
-                return;
-            };
-            let title = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("Imported draft")
-                .to_string();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
-                    if size > 2_000_000 {
-                        return Err("Please choose a text file smaller than 2 MB".into());
-                    }
-                    std::fs::read_to_string(path).map_err(|e| e.to_string())
-                })
-                .await;
-            let _ = view.update_in(cx, |this, window, cx| match result {
-                Ok(text) => {
-                    this.checkpoint();
-                    let mut draft = Draft::new(&title);
-                    if let Some(heading) = text.strip_prefix("# ").and_then(|s| s.split_once('\n'))
-                    {
-                        draft.title = heading.0.trim().into();
-                        draft.text = heading.1.trim_start_matches('\n').into();
-                    } else {
-                        draft.text = text;
-                    }
-                    this.library.drafts.push(draft);
-                    this.library.active = this.library.drafts.len() - 1;
-                    this.reading = false;
-                    this.sync_editor(window, cx);
-                }
-                Err(error) => {
-                    this.status = format!("Could not open file: {error}");
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-    fn export_file(&mut self, _: &ExportFile, window: &mut Window, cx: &mut Context<Self>) {
-        let draft = self.library.draft();
-        let name: String = draft
-            .title
-            .chars()
-            .map(|c| if "/:\\".contains(c) { '-' } else { c })
-            .collect();
-        let contents = format!("# {}\n\n{}\n", draft.title, draft.text);
-        let export_directory = PathBuf::from(std::env::var_os("HOME").unwrap()).join("Documents");
-        let paths = cx.prompt_for_new_path(&export_directory, Some(&format!("{name}.md")));
-        cx.spawn_in(window, async move |view, cx| {
-            let path = match paths.await {
-                Ok(Ok(Some(path))) => path,
-                _ => return,
-            };
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let temporary =
-                        path.with_file_name(format!(".verso-{}.tmp", uuid::Uuid::new_v4()));
-                    let result = std::fs::write(&temporary, contents)
-                        .and_then(|_| std::fs::rename(&temporary, path));
-                    if result.is_err() {
-                        let _ = std::fs::remove_file(temporary);
-                    }
-                    result
-                })
-                .await;
-            let _ = view.update_in(cx, |this, _, cx| {
-                this.status = match result {
-                    Ok(()) => "Markdown file exported".into(),
-                    Err(e) => format!("Could not export: {e}"),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
     }
     fn marker_overlay(
         &self,
@@ -872,7 +788,7 @@ fn main() {
             KeyBinding::new("cmd-shift-r", ToggleReading, None),
             KeyBinding::new("cmd-alt-z", UndoOperation, None),
             KeyBinding::new("cmd-o", ImportFile, None),
-            KeyBinding::new("cmd-shift-s", ExportFile, None),
+            KeyBinding::new("cmd-shift-s", SaveAs, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_window_closed(|cx| {
@@ -892,7 +808,8 @@ fn main() {
                     MenuItem::action("New Draft", NewDraft),
                     MenuItem::action("Open Text or Markdown…", ImportFile),
                     MenuItem::separator(),
-                    MenuItem::action("Save Library", Save),
+                    MenuItem::action("Save", Save),
+                    MenuItem::action("Save As…", SaveAs),
                     MenuItem::action("Export Markdown…", ExportFile),
                 ],
             },

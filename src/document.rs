@@ -22,7 +22,13 @@ pub struct Draft {
     pub dimmed: Vec<Range<usize>>,
     pub stash: Vec<String>,
     #[serde(default)]
+    pub source_file: Option<crate::files::SourceFile>,
+    #[serde(default)]
     pub lab_marks: Vec<LabMark>,
+    #[serde(default)]
+    pub lab_hidden: Vec<String>,
+    #[serde(default)]
+    pub lab_checked: Vec<String>,
     #[serde(default)]
     pub lab_versions: Vec<LabVersion>,
     #[serde(default)]
@@ -46,6 +52,10 @@ pub struct LabVersion {
     pub alternatives: Vec<Alternative>,
     pub dimmed: Vec<Range<usize>>,
     pub marks: Vec<LabMark>,
+    #[serde(default)]
+    pub hidden: Vec<String>,
+    #[serde(default)]
+    pub checked: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -157,7 +167,10 @@ impl Draft {
             alternatives: vec![],
             dimmed: vec![],
             stash: vec![],
+            source_file: None,
             lab_marks: vec![],
+            lab_hidden: vec![],
+            lab_checked: vec![],
             lab_versions: vec![],
             lab_active: 0,
             lab_proposal: None,
@@ -332,6 +345,11 @@ impl Draft {
         self.lab_marks.retain_mut(|mark| {
             adjust(&mut mark.range) && text.get(mark.range.clone()) == Some(mark.quote.as_str())
         });
+        self.lab_checked
+            .retain(|kind| self.lab_marks.iter().any(|m| &m.kind == kind));
+        self.lab_hidden.retain(|kind| {
+            self.lab_checked.contains(kind) || self.lab_marks.iter().any(|m| &m.kind == kind)
+        });
         self.lab_proposal = None;
         self.text = text;
     }
@@ -343,6 +361,8 @@ impl Draft {
             alternatives: self.alternatives.clone(),
             dimmed: self.dimmed.clone(),
             marks: self.lab_marks.clone(),
+            hidden: self.lab_hidden.clone(),
+            checked: self.lab_checked.clone(),
         }
     }
     fn save_lab_snapshot(&mut self) {
@@ -382,6 +402,8 @@ impl Draft {
         self.alternatives = version.alternatives;
         self.dimmed = version.dimmed;
         self.lab_marks = version.marks;
+        self.lab_hidden = version.hidden;
+        self.lab_checked = version.checked;
         self.lab_active = reduction;
         self.lab_proposal = None;
         true
@@ -395,8 +417,62 @@ impl Draft {
             alternatives: vec![],
             dimmed: vec![],
             marks: vec![],
+            hidden: vec![],
+            checked: vec![],
         });
         self.choose_lab_version(reduction);
+    }
+
+    pub fn has_lab_check(&self, kind: &str) -> bool {
+        self.lab_checked.iter().any(|k| k == kind) || self.lab_marks.iter().any(|m| m.kind == kind)
+    }
+    pub fn lab_check_visible(&self, kind: &str) -> bool {
+        self.has_lab_check(kind) && !self.lab_hidden.iter().any(|k| k == kind)
+    }
+    pub fn toggle_lab_check(&mut self, kind: &str) -> bool {
+        if !self.has_lab_check(kind) {
+            return false;
+        }
+        if self.lab_hidden.iter().any(|k| k == kind) {
+            self.lab_hidden.retain(|k| k != kind);
+        } else {
+            self.lab_hidden.push(kind.into());
+        }
+        true
+    }
+    pub fn remove_lab_check(&mut self, kind: &str) {
+        self.lab_marks.retain(|m| m.kind != kind);
+        self.lab_checked.retain(|k| k != kind);
+        self.lab_hidden.retain(|k| k != kind);
+    }
+    pub fn clear_lab_marks(&mut self) {
+        self.lab_marks.clear();
+        self.lab_checked.clear();
+        self.lab_hidden.clear();
+    }
+    pub fn remove_lab_marks_at(&mut self, range: Range<usize>) -> usize {
+        let previous = self.lab_marks.len();
+        let mut affected = Vec::new();
+        self.lab_marks.retain(|m| {
+            let keep = if range.is_empty() {
+                !m.range.contains(&range.start)
+            } else {
+                m.range.end <= range.start || m.range.start >= range.end
+            };
+            if !keep {
+                affected.push(m.kind.clone());
+            }
+            keep
+        });
+        self.lab_checked.retain(|kind| {
+            !affected.contains(kind) || self.lab_marks.iter().any(|m| &m.kind == kind)
+        });
+        self.lab_hidden.retain(|kind| {
+            !affected.contains(kind)
+                || self.lab_checked.contains(kind)
+                || self.lab_marks.iter().any(|m| &m.kind == kind)
+        });
+        previous - self.lab_marks.len()
     }
 }
 
@@ -414,6 +490,73 @@ pub fn byte_from_utf16(text: &str, offset: usize) -> usize {
 #[cfg(test)]
 mod lab_tests {
     use super::*;
+
+    #[test]
+    fn cached_check_visibility_is_independent_and_survives_reload_and_version_switches() {
+        let mut draft = Draft::new("Test");
+        draft.text = "A vague sentence. A long sentence.".into();
+        draft.lab_marks.push(LabMark {
+            range: 0..17,
+            quote: "A vague sentence.".into(),
+            reason: "Vague.".into(),
+            kind: "weak".into(),
+        });
+        draft.lab_checked = vec!["weak".into(), "long".into()];
+        assert!(draft.toggle_lab_check("weak"));
+        assert!(!draft.lab_check_visible("weak"));
+        assert!(draft.lab_check_visible("long"));
+        assert!(!draft.toggle_lab_check("tone"));
+        assert_eq!(draft.lab_marks.len(), 1);
+        draft.lab_original();
+        draft.add_lab_trim(10, "A vague sentence.".into());
+        assert!(!draft.has_lab_check("weak"));
+        draft.choose_lab_version(0);
+        let mut restored: Draft =
+            serde_json::from_slice(&serde_json::to_vec(&draft).unwrap()).unwrap();
+        assert!(restored.has_lab_check("weak"));
+        assert!(!restored.lab_check_visible("weak"));
+        assert!(restored.toggle_lab_check("weak"));
+        assert!(restored.lab_check_visible("weak"));
+        assert_eq!(restored.lab_marks.len(), 1);
+        restored.remove_lab_check("weak");
+        assert!(!restored.has_lab_check("weak"));
+        assert!(restored.has_lab_check("long"));
+    }
+
+    #[test]
+    fn removing_a_passage_highlight_preserves_other_checks_and_empty_cached_results() {
+        let mut draft = Draft::new("Test");
+        draft.text = "Café 🪴 is kind of clear. Another sentence.".into();
+        let quote = "kind of";
+        let start = draft.text.find(quote).unwrap();
+        draft.lab_marks.push(LabMark {
+            range: start..start + quote.len(),
+            quote: quote.into(),
+            reason: "A hedge.".into(),
+            kind: "filler".into(),
+        });
+        let other = draft.text.find("Another sentence.").unwrap();
+        draft.lab_marks.push(LabMark {
+            range: other..draft.text.len(),
+            quote: "Another sentence.".into(),
+            reason: "Weak.".into(),
+            kind: "weak".into(),
+        });
+        draft.lab_checked = vec!["filler".into(), "weak".into(), "tone".into()];
+        draft.lab_hidden.push("weak".into());
+        assert_eq!(draft.remove_lab_marks_at(start + 2..start + 2), 1);
+        assert!(!draft.has_lab_check("filler"));
+        assert!(!draft.lab_check_visible("weak"));
+        assert!(draft.has_lab_check("tone"));
+        assert_eq!(draft.remove_lab_marks_at(0..0), 0);
+        assert!(draft.has_lab_check("tone"));
+        draft.clear_lab_marks();
+        assert!(
+            draft.lab_marks.is_empty()
+                && draft.lab_hidden.is_empty()
+                && draft.lab_checked.is_empty()
+        );
+    }
 
     #[test]
     fn trim_versions_restore_original_annotations_and_independent_edits_after_reload() {
