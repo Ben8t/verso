@@ -23,6 +23,7 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 - Passages with alternatives have a fine violet underline and small dots beneath them in both editing and reading views. The filled dot marks the current wording. Click a hollow dot to swap in an alternative. With the caret inside a passage, **← / →** cycle backward/forward through its alternatives, preserving the caret's character position. Modified arrows retain normal text navigation and selection.
 - Right-click **Dim / undim** fades a selected passage, or the word at the caret, without opening a panel. Use it again to restore the text. The context panel also has **dim**. Dimming preserves the text while editing, reading, and exporting.
 - Editing the current wording keeps its alternatives attached. If an edit removes or crosses the whole passage, its saved wording remains accessible in Overflow.
+- Switching alternatives with arrows, dots, or panel choices keeps the editor viewport and caret in place.
 - **Stash** moves a selected passage beside the draft. **Return to draft** appends it at the end.
 - Right-click **Move to Overflow** moves the selection there directly. **⌘K** opens a searchable command palette for writing actions, files, views, and the Lab. Type to filter, use ↑/↓ (or Tab/Shift-Tab) to choose, and press Return to run. Escape or clicking outside closes it and restores focus. Your passage selection is preserved.
 - **read** switches to a preview. **overflow** opens the stash only when needed. The **···** control opens the draft list.

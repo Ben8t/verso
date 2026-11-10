@@ -1971,54 +1971,40 @@ impl InputState {
         self.replace_text_in_range(range_utf16, new_text, window, cx);
         self.silent_replace_text = false;
     }
-}
 
-impl EntityInputHandler for InputState {
-    fn text_for_range(
+    /// Apply an already-recorded model edit to a UTF-8 byte range without
+    /// resetting the viewport, focus, or emitting a second user edit.
+    /// The supplied caret is a UTF-8 byte offset in the resulting text.
+    pub fn replace_range_preserving_view(
         &mut self,
-        range_utf16: Range<usize>,
-        adjusted_range: &mut Option<Range<usize>>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<String> {
-        let range = self.range_from_utf16(&range_utf16);
-        adjusted_range.replace(self.range_to_utf16(&range));
-        Some(self.text.slice(range).to_string())
+        range: Range<usize>,
+        text: &str,
+        caret: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offset = self.scroll_handle.offset();
+        let history_ignore = self.history.ignore;
+        let silent = self.silent_replace_text;
+        self.history.ignore = true;
+        self.silent_replace_text = true;
+        let range_utf16 = self.range_to_utf16(&range);
+        self.replace_text_in_range_impl(Some(range_utf16), text, false, window, cx);
+        self.history.ignore = history_ignore;
+        self.silent_replace_text = silent;
+        let caret = caret.min(self.text.len());
+        self.selected_range = (caret..caret).into();
+        self.update_preferred_column();
+        self.scroll_handle.set_offset(offset);
+        self.deferred_scroll_offset = Some(offset);
+        cx.notify();
     }
 
-    fn selected_text_range(
-        &mut self,
-        _ignore_disabled_input: bool,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<UTF16Selection> {
-        Some(UTF16Selection {
-            range: self.range_to_utf16(&self.selected_range.into()),
-            reversed: false,
-        })
-    }
-
-    fn marked_text_range(
-        &self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<Range<usize>> {
-        self.ime_marked_range
-            .map(|range| self.range_to_utf16(&range.into()))
-    }
-
-    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        self.ime_marked_range = None;
-    }
-
-    /// Replace text in range.
-    ///
-    /// - If the new text is invalid, it will not be replaced.
-    /// - If `range_utf16` is not provided, the current selected range will be used.
-    fn replace_text_in_range(
+    fn replace_text_in_range_impl(
         &mut self,
         range_utf16: Option<Range<usize>>,
         new_text: &str,
+        emit_change: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2077,8 +2063,63 @@ impl EntityInputHandler for InputState {
         if !self.silent_replace_text {
             self.handle_completion_trigger(&range, &new_text, window, cx);
         }
-        cx.emit(InputEvent::Change);
+        if emit_change {
+            cx.emit(InputEvent::Change);
+        }
         cx.notify();
+    }
+}
+
+impl EntityInputHandler for InputState {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let range = self.range_from_utf16(&range_utf16);
+        adjusted_range.replace(self.range_to_utf16(&range));
+        Some(self.text.slice(range).to_string())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: self.range_to_utf16(&self.selected_range.into()),
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
+        self.ime_marked_range
+            .map(|range| self.range_to_utf16(&range.into()))
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.ime_marked_range = None;
+    }
+
+    /// Replace text in range.
+    ///
+    /// - If the new text is invalid, it will not be replaced.
+    /// - If `range_utf16` is not provided, the current selected range will be used.
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.replace_text_in_range_impl(range_utf16, new_text, true, window, cx);
     }
 
     /// Mark text is the IME temporary insert on typing.

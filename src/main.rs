@@ -153,6 +153,7 @@ impl Verso {
         else {
             return;
         };
+        let group_range = group.range.clone();
         let active = group.active.min(group.choices.len());
         if slot != active {
             let old_cursor = self.editor.read(cx).cursor();
@@ -169,7 +170,6 @@ impl Verso {
             if !self.library.draft_mut().choose(id, index) {
                 return;
             }
-            self.sync_editor(window, cx);
             if let Some(group) = self
                 .library
                 .draft()
@@ -184,11 +184,18 @@ impl Verso {
                         .nth(character.min(group.current.chars().count().saturating_sub(1)))
                         .map(|(i, _)| i)
                         .unwrap_or(0);
+                let replacement = group.current.clone();
                 self.editor.update(cx, |input, cx| {
-                    let position = input.text().offset_to_position(caret);
-                    input.set_cursor_position(position, window, cx);
+                    input.replace_range_preserving_view(
+                        group_range,
+                        &replacement,
+                        caret,
+                        window,
+                        cx,
+                    );
                 });
             }
+            self.persist();
         }
         if let Some(group) = self
             .library
@@ -208,7 +215,7 @@ impl Verso {
         }
         if self.reading {
             window.focus(&self.focus_handle);
-        } else {
+        } else if !self.editor.read(cx).focus_handle(cx).is_focused(window) {
             self.editor.update(cx, |input, cx| input.focus(window, cx));
         }
         cx.notify();
@@ -247,20 +254,19 @@ impl Verso {
             return;
         }
         let cursor = self.editor.read(cx).cursor();
-        if self.library.draft().alternative_at(cursor).is_none() {
+        let Some(group) = self.library.draft().alternative_at(cursor).cloned() else {
             return;
-        }
+        };
         self.checkpoint();
         if let Some(caret) = self
             .library
             .draft_mut()
             .cycle_at(cursor, event.keystroke.key == "right")
         {
-            let text = self.library.draft().text.clone();
-            self.editor.update(cx, |i, cx| {
-                i.set_value(text, window, cx);
-                let position = i.text().offset_to_position(caret);
-                i.set_cursor_position(position, window, cx);
+            let updated = self.library.draft().alternative_at(caret).unwrap();
+            let replacement = updated.current.clone();
+            self.editor.update(cx, |input, cx| {
+                input.replace_range_preserving_view(group.range, &replacement, caret, window, cx);
             });
             self.selected = self
                 .library
