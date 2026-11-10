@@ -29,7 +29,7 @@ impl Verso {
                     div().id(scope).cursor_pointer().text_size(px(12.)).font_family("Georgia").italic().text_color(rgb(style)).child(scope).on_click(cx.listener(move|s,_,w,cx|s.choose_scope(scope,w,cx)))
                 })))
                 .child(pill("close-context","×").px_1().text_color(rgb(MUTED)).on_click(cx.listener(|s,_,_,cx|{s.context_open=false;cx.notify();}))))
-            .child(div().id("context-scroll").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2()
+            .child(div().id("context-scroll").font_family(self.library.writing_font.family()).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2()
                 .when(group.is_none(),|this|this.child(div().max_h(px(150.)).overflow_hidden().text_color(rgb(MUTED)).text_size(px(12.)).line_height(relative(1.6)).child(selected)))
                 .children(options.into_iter().enumerate().map(|(slot,text)|{
                     let id=group_id.clone().unwrap_or_default();
@@ -290,6 +290,9 @@ impl Render for Verso {
             .on_action(cx.listener(Self::move_to_overflow))
             .on_action(cx.listener(Self::writing_actions))
             .on_action(cx.listener(Self::toggle_lab))
+            .on_action(cx.listener(Self::use_geist_sans))
+            .on_action(cx.listener(Self::use_geist_serif))
+            .on_action(cx.listener(Self::use_menlo))
             .child(
                 div()
                     .h(px(42.))
@@ -350,6 +353,7 @@ impl Render for Verso {
                             div()
                                 .w_full()
                                 .max_w(px(740.))
+                                .font_family(self.library.writing_font.family())
                                 .mx_auto()
                                 .h_full()
                                 .flex()
@@ -361,7 +365,7 @@ impl Render for Verso {
                                         .appearance(false)
                                         .p_0()
                                         .mb_8()
-                                        .font_family("Menlo")
+                                        .font_family(self.library.writing_font.family())
                                         .text_size(px(if self.reading { 26. } else { 16. }))
                                         .font_weight(FontWeight::BOLD)
                                         .into_any_element()
@@ -384,7 +388,7 @@ impl Render for Verso {
                                                     .appearance(false)
                                                     .h_full()
                                                     .p_0()
-                                                    .font_family("Menlo")
+                                                    .font_family(self.library.writing_font.family())
                                                     .text_size(px(16.))
                                                     .line_height(relative(1.85)),
                                             )

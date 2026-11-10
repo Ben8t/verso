@@ -18,6 +18,9 @@ enum Command {
     Copy,
     Export,
     Undo,
+    GeistSans,
+    GeistSerif,
+    Menlo,
 }
 
 struct Entry {
@@ -140,6 +143,27 @@ const ENTRIES: &[Entry] = &[
         detail: "Undo an alternative, dim, or Overflow change",
         aliases: "restore revert",
         shortcut: "⌥⌘Z",
+    },
+    Entry {
+        command: Command::GeistSans,
+        label: "Font: Geist Sans",
+        detail: "Write with Geist Sans",
+        aliases: "typeface typography sans serif appearance",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::GeistSerif,
+        label: "Font: Geist Serif",
+        detail: "Write with Geist Serif",
+        aliases: "typeface typography appearance",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Menlo,
+        label: "Font: Menlo",
+        detail: "Write with the original monospace font",
+        aliases: "typeface typography mono appearance",
+        shortcut: "",
     },
 ];
 
@@ -287,6 +311,9 @@ impl Verso {
                 self.drafts_open = false;
                 self.toggle_drafts(&ToggleDrafts, window, cx);
             }
+            Command::GeistSans => self.use_geist_sans(&UseGeistSans, window, cx),
+            Command::GeistSerif => self.use_geist_serif(&UseGeistSerif, window, cx),
+            Command::Menlo => self.use_menlo(&UseMenlo, window, cx),
             Command::Copy => self.export(cx),
             Command::Export => self.export_file(&ExportFile, window, cx),
             Command::Undo => self.undo_operation(&UndoOperation, window, cx),
@@ -352,6 +379,14 @@ impl Verso {
                             .children(matches.iter().enumerate().map(|(position, &index)| {
                                 let entry = &ENTRIES[index];
                                 let command = entry.command;
+                                let font = match command {
+                                    Command::GeistSans => Some(typography::WritingFont::GeistSans),
+                                    Command::GeistSerif => {
+                                        Some(typography::WritingFont::GeistSerif)
+                                    }
+                                    Command::Menlo => Some(typography::WritingFont::Menlo),
+                                    _ => None,
+                                };
                                 div()
                                     .id(("command", index))
                                     .px_3()
@@ -378,7 +413,14 @@ impl Verso {
                                             .flex()
                                             .flex_col()
                                             .gap_1()
-                                            .child(div().text_size(px(13.)).child(entry.label))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .when_some(font, |this, font| {
+                                                        this.font_family(font.family())
+                                                    })
+                                                    .child(entry.label),
+                                            )
                                             .child(
                                                 div()
                                                     .text_size(px(10.))
@@ -386,12 +428,13 @@ impl Verso {
                                                     .child(entry.detail),
                                             ),
                                     )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.))
-                                            .text_color(rgb(MUTED))
-                                            .child(entry.shortcut),
-                                    )
+                                    .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(
+                                        if font == Some(self.library.writing_font) {
+                                            "✓"
+                                        } else {
+                                            entry.shortcut
+                                        },
+                                    ))
                             })),
                     )
                     .child(

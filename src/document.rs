@@ -67,6 +67,8 @@ pub struct LabProposal {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Library {
+    #[serde(default)]
+    pub writing_font: crate::typography::WritingFont,
     pub version: u32,
     pub active: usize,
     pub drafts: Vec<Draft>,
@@ -115,6 +117,7 @@ impl Default for Library {
             "A draft is a conversation with yourself. Leave a little space for an answer.".into(),
         );
         Self {
+            writing_font: Default::default(),
             version: 1,
             active: 0,
             drafts: vec![draft],

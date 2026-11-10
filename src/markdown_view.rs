@@ -186,7 +186,7 @@ impl Verso {
             .size_full()
             .overflow_x_hidden()
             .overflow_y_scroll()
-            .font_family("Menlo")
+            .font_family(self.library.writing_font.family())
             .text_size(px(16.))
             .line_height(relative(1.85))
             .child(
@@ -272,7 +272,8 @@ impl Verso {
                                             this.font_weight(FontWeight::BOLD)
                                         })
                                         .when(block.kind == Kind::Code, |this| {
-                                            this.bg(rgb(PANEL))
+                                            this.font_family("Menlo")
+                                                .bg(rgb(PANEL))
                                                 .border_1()
                                                 .border_color(rgb(LINE))
                                                 .rounded_md()

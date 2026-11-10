@@ -7,6 +7,7 @@ mod lab;
 mod markdown_support;
 mod markdown_view;
 mod markers;
+mod typography;
 mod workspace;
 
 use document::{Draft, Library, Pending, byte_from_utf16, scoped_range};
@@ -46,7 +47,10 @@ actions!(
         RemoveHighlight,
         MoveToOverflow,
         WritingActions,
-        ToggleLab
+        ToggleLab,
+        UseGeistSans,
+        UseGeistSerif,
+        UseMenlo
     ]
 );
 
@@ -672,6 +676,7 @@ impl Verso {
                     draft.source_file = current.source_file.clone();
                 }
             }
+            previous.writing_font = self.library.writing_font;
             self.library = previous;
             self.sync_editor(window, cx);
         }
@@ -792,7 +797,7 @@ impl Verso {
             .size_full()
             .overflow_x_hidden()
             .overflow_y_scroll()
-            .font_family("Menlo")
+            .font_family(self.library.writing_font.family())
             .text_size(px(16.))
             .line_height(relative(1.85))
             .child(
@@ -829,6 +834,7 @@ fn main() {
         return;
     }
     Application::new().run(move |cx| {
+        typography::register_fonts(cx);
         gpui_component::init(cx);
         Theme::change(ThemeMode::Light, None, cx);
         let theme = Theme::global_mut(cx);
@@ -891,6 +897,14 @@ fn main() {
                     MenuItem::action("Suggest Alternatives", Explore),
                     MenuItem::action("Command Palette…", WritingActions),
                     MenuItem::action("Read / Edit", ToggleReading),
+                    MenuItem::Submenu(Menu {
+                        name: "Font".into(),
+                        items: vec![
+                            MenuItem::action("Geist Sans", UseGeistSans),
+                            MenuItem::action("Geist Serif", UseGeistSerif),
+                            MenuItem::action("Menlo", UseMenlo),
+                        ],
+                    }),
                     MenuItem::action("Open / Close Lab", ToggleLab),
                     MenuItem::action("Open / Close Overflow", ToggleStash),
                     MenuItem::action("Open / Close Drafts", ToggleDrafts),
