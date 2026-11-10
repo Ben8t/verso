@@ -256,20 +256,7 @@ impl Verso {
 impl Render for Verso {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let draft = self.library.draft();
-        let highlights = draft
-            .dimmed
-            .iter()
-            .filter(|r| draft.text.get((*r).clone()).is_some())
-            .map(|range| {
-                (
-                    range.clone(),
-                    HighlightStyle {
-                        color: Some(rgb(0xb8b6bd).into()),
-                        ..Default::default()
-                    },
-                )
-            })
-            .collect();
+        let highlights = self.text_highlights();
         self.editor
             .update(cx, |input, cx| input.set_text_highlights(highlights, cx));
         let words = draft.text.split_whitespace().count();
@@ -291,7 +278,10 @@ impl Render for Verso {
             .on_action(cx.listener(Self::export_file))
             .on_action(cx.listener(Self::toggle_stash))
             .on_action(cx.listener(Self::toggle_drafts))
-            .on_action(cx.listener(Self::toggle_context))
+            .on_action(cx.listener(Self::open_alternative))
+            .on_action(cx.listener(Self::ai_suggestion))
+            .on_action(cx.listener(Self::dim_passage))
+            .on_action(cx.listener(Self::toggle_lab))
             .child(
                 div()
                     .h(px(42.))
@@ -393,7 +383,8 @@ impl Render for Verso {
                         this.child(self.context_panel(cx))
                     })
                     .when(self.drafts_open, |this| this.child(self.drafts_panel(cx)))
-                    .when(self.stash_open, |this| this.child(self.stash_panel(cx))),
+                    .when(self.stash_open, |this| this.child(self.stash_panel(cx)))
+                    .when(self.lab_open, |this| this.child(self.lab_menu(cx))),
             )
             .child(
                 div()
@@ -431,9 +422,7 @@ impl Render for Verso {
                             .border_color(rgb(LINE))
                             .text_size(px(9.))
                             .text_color(rgb(MUTED))
-                            .on_click(
-                                cx.listener(|s, _, w, cx| s.toggle_context(&ToggleContext, w, cx)),
-                            ),
+                            .on_click(cx.listener(|s, _, w, cx| s.toggle_lab(&ToggleLab, w, cx))),
                     )
                     .child(
                         pill("copy", "copy ↗")

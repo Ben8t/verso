@@ -21,6 +21,38 @@ pub struct Draft {
     pub alternatives: Vec<Alternative>,
     pub dimmed: Vec<Range<usize>>,
     pub stash: Vec<String>,
+    #[serde(default)]
+    pub lab_marks: Vec<LabMark>,
+    #[serde(default)]
+    pub lab_versions: Vec<LabVersion>,
+    #[serde(default)]
+    pub lab_active: u8,
+    #[serde(default)]
+    pub lab_proposal: Option<LabProposal>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LabMark {
+    pub range: Range<usize>,
+    pub quote: String,
+    pub reason: String,
+    pub kind: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LabVersion {
+    pub reduction: u8,
+    pub text: String,
+    pub alternatives: Vec<Alternative>,
+    pub dimmed: Vec<Range<usize>>,
+    pub marks: Vec<LabMark>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct LabProposal {
+    pub source: String,
+    pub text: String,
+    pub summary: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -39,10 +71,19 @@ pub struct Pending {
     pub text: String,
     pub range: Range<usize>,
     pub instruction: String,
+    #[serde(default)]
+    pub task: Option<String>,
+    #[serde(default)]
+    pub reduction: Option<u8>,
+    #[serde(default)]
+    pub expected: Option<String>,
 }
 
 impl Pending {
     pub fn request(&self) -> serde_json::Value {
+        if let Some(task) = &self.task {
+            return serde_json::json!({"id":self.id,"method":"lab","documentId":self.draft,"text":self.text,"task":task,"reduction":self.reduction});
+        }
         serde_json::json!({"id":self.id,"method":"suggest","documentId":self.draft,"text":self.text,"selected":self.text.get(self.range.clone()).unwrap_or(""),"instruction":self.instruction})
     }
 }
@@ -116,6 +157,10 @@ impl Draft {
             alternatives: vec![],
             dimmed: vec![],
             stash: vec![],
+            lab_marks: vec![],
+            lab_versions: vec![],
+            lab_active: 0,
+            lab_proposal: None,
         }
     }
     pub fn add_alternative(&mut self, range: Range<usize>, choice: String) {
@@ -284,7 +329,74 @@ impl Draft {
         self.dimmed.retain_mut(|range| {
             adjust(range) && range.end > range.start && text.get(range.clone()).is_some()
         });
+        self.lab_marks.retain_mut(|mark| {
+            adjust(&mut mark.range) && text.get(mark.range.clone()) == Some(mark.quote.as_str())
+        });
+        self.lab_proposal = None;
         self.text = text;
+    }
+
+    fn lab_snapshot(&self) -> LabVersion {
+        LabVersion {
+            reduction: self.lab_active,
+            text: self.text.clone(),
+            alternatives: self.alternatives.clone(),
+            dimmed: self.dimmed.clone(),
+            marks: self.lab_marks.clone(),
+        }
+    }
+    fn save_lab_snapshot(&mut self) {
+        let current = self.lab_snapshot();
+        if let Some(slot) = self
+            .lab_versions
+            .iter_mut()
+            .find(|v| v.reduction == self.lab_active)
+        {
+            *slot = current;
+        } else {
+            self.lab_versions.push(current);
+        }
+    }
+    pub fn lab_original(&mut self) -> String {
+        self.save_lab_snapshot();
+        self.lab_versions
+            .iter()
+            .find(|v| v.reduction == 0)
+            .map(|v| v.text.clone())
+            .unwrap_or_else(|| self.text.clone())
+    }
+    pub fn choose_lab_version(&mut self, reduction: u8) -> bool {
+        if self.lab_active == reduction {
+            return true;
+        }
+        let Some(version) = self
+            .lab_versions
+            .iter()
+            .find(|v| v.reduction == reduction)
+            .cloned()
+        else {
+            return false;
+        };
+        self.save_lab_snapshot();
+        self.text = version.text;
+        self.alternatives = version.alternatives;
+        self.dimmed = version.dimmed;
+        self.lab_marks = version.marks;
+        self.lab_active = reduction;
+        self.lab_proposal = None;
+        true
+    }
+    pub fn add_lab_trim(&mut self, reduction: u8, text: String) {
+        self.save_lab_snapshot();
+        self.lab_versions.retain(|v| v.reduction != reduction);
+        self.lab_versions.push(LabVersion {
+            reduction,
+            text,
+            alternatives: vec![],
+            dimmed: vec![],
+            marks: vec![],
+        });
+        self.choose_lab_version(reduction);
     }
 }
 
@@ -297,6 +409,80 @@ pub fn byte_from_utf16(text: &str, offset: usize) -> usize {
         units += ch.len_utf16();
     }
     text.len()
+}
+
+#[cfg(test)]
+mod lab_tests {
+    use super::*;
+
+    #[test]
+    fn trim_versions_restore_original_annotations_and_independent_edits_after_reload() {
+        let mut draft = Draft::new("Test");
+        draft.text = "A café needs a little room to think.".into();
+        let original = draft.text.clone();
+        draft.add_alternative(2..7, "coffee shop".into());
+        draft.dimmed.push(14..27);
+        draft.lab_marks.push(LabMark {
+            range: 14..27,
+            quote: "a little room".into(),
+            reason: "Consider a shorter phrase.".into(),
+            kind: "weak".into(),
+        });
+        assert_eq!(draft.lab_original(), original);
+        draft.add_lab_trim(10, "A café needs room to think.".into());
+        assert_eq!(draft.lab_active, 10);
+        assert!(draft.alternatives.is_empty());
+        draft.edit("A quiet café needs room to think.".into());
+        draft.choose_lab_version(10);
+        assert!(draft.text.starts_with("A quiet"));
+        assert!(draft.choose_lab_version(0));
+        assert_eq!(draft.text, original);
+        assert_eq!(draft.alternatives[0].choices, vec!["coffee shop"]);
+        assert_eq!(draft.dimmed, vec![14..27]);
+        assert_eq!(
+            draft.text.get(draft.lab_marks[0].range.clone()),
+            Some("a little room")
+        );
+        assert_eq!(draft.lab_marks.len(), 1);
+        let mut restored: Draft =
+            serde_json::from_slice(&serde_json::to_vec(&draft).unwrap()).unwrap();
+        assert!(restored.choose_lab_version(10));
+        assert_eq!(restored.text, "A quiet café needs room to think.");
+        assert_eq!(restored.lab_original(), original);
+    }
+
+    #[test]
+    fn lab_marks_shift_with_unicode_edits_and_drop_when_the_quote_changes() {
+        let mut draft = Draft::new("Test");
+        draft.text = "Café kind of helps.".into();
+        draft.lab_marks.push(LabMark {
+            range: 6..13,
+            quote: "kind of".into(),
+            reason: "A hedge.".into(),
+            kind: "filler".into(),
+        });
+        draft.lab_proposal = Some(LabProposal {
+            source: draft.text.clone(),
+            text: "Café helps.".into(),
+            summary: "Trim.".into(),
+        });
+        draft.edit(format!("🪴 {}", draft.text));
+        assert_eq!(draft.lab_marks[0].range, 11..18);
+        assert!(draft.lab_proposal.is_none());
+        let range = draft.lab_marks[0].range.clone();
+        draft.replace(range, "sometimes");
+        assert!(draft.lab_marks.is_empty());
+    }
+
+    #[test]
+    fn existing_drafts_and_pending_suggestions_remain_compatible() {
+        let old = serde_json::json!({"id":"draft-1","title":"Old","text":"A thought.","alternatives":[],"dimmed":[],"stash":[]});
+        let draft: Draft = serde_json::from_value(old).unwrap();
+        assert!(draft.lab_marks.is_empty() && draft.lab_versions.is_empty());
+        let pending: Pending = serde_json::from_value(serde_json::json!({"id":"request-1","draft":"draft-1","text":"A thought.","range":{"start":2,"end":9},"instruction":""})).unwrap();
+        assert_eq!(pending.request()["method"], "suggest");
+        assert!(pending.task.is_none());
+    }
 }
 
 pub fn scoped_range(text: &str, selection: Range<usize>, scope: &str) -> Range<usize> {

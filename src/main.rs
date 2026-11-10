@@ -1,5 +1,6 @@
 mod agent;
 mod document;
+mod lab;
 mod markers;
 mod workspace;
 
@@ -33,7 +34,10 @@ actions!(
         ExportFile,
         ToggleStash,
         ToggleDrafts,
-        ToggleContext
+        OpenAlternative,
+        AiSuggestion,
+        DimPassage,
+        ToggleLab
     ]
 );
 
@@ -70,6 +74,8 @@ struct Verso {
     context_open: bool,
     stash_open: bool,
     drafts_open: bool,
+    lab_open: bool,
+    lab_guide: bool,
     status: String,
     save_error: bool,
     load_error: bool,
@@ -93,12 +99,32 @@ impl Verso {
         self.context_open = false;
         cx.notify();
     }
-    fn toggle_context(&mut self, _: &ToggleContext, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_empty() {
-            self.capture(window, cx);
-        }
-        self.context_open = !self.context_open;
+    fn open_alternative(
+        &mut self,
+        _: &OpenAlternative,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.capture(window, cx);
+        self.context_open = true;
         self.drafts_open = false;
+        self.lab_open = false;
+        cx.defer_in(window, |this, window, cx| {
+            this.alternative
+                .update(cx, |input, cx| input.focus(window, cx));
+        });
+        cx.notify();
+    }
+    fn ai_suggestion(&mut self, _: &AiSuggestion, window: &mut Window, cx: &mut Context<Self>) {
+        self.capture(window, cx);
+        self.context_open = true;
+        self.drafts_open = false;
+        self.lab_open = false;
+        if self.signed_in {
+            self.explore(&Explore, window, cx);
+        } else {
+            self.status = "Sign in with ChatGPT to suggest alternatives.".into();
+        }
         cx.notify();
     }
     fn choose_slot(&mut self, id: &str, slot: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -165,19 +191,18 @@ impl Verso {
                 input.set_cursor_position(position, window, cx);
             });
         }
-        self.context_open = true;
-        self.drafts_open = false;
-        window.focus(&self.focus_handle);
+        self.editor.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "escape"
             && !event.keystroke.modifiers.modified()
-            && (self.context_open || self.stash_open || self.drafts_open)
+            && (self.context_open || self.stash_open || self.drafts_open || self.lab_open)
         {
             self.context_open = false;
             self.stash_open = false;
             self.drafts_open = false;
+            self.lab_open = false;
             window.prevent_default();
             cx.stop_propagation();
             cx.notify();
@@ -218,8 +243,6 @@ impl Verso {
                 .alternative_at(caret)
                 .map(|a| a.range.clone())
                 .unwrap_or(caret..caret);
-            self.context_open = true;
-            self.drafts_open = false;
             self.persist();
             window.prevent_default();
             cx.stop_propagation();
@@ -230,19 +253,13 @@ impl Verso {
         if self.reading || !self.editor.read(cx).focus_handle(cx).is_focused(window) {
             return;
         }
+        let previous = self.selected.clone();
         self.capture(window, cx);
-        let explicit = self.editor.update(cx, |i, cx| {
-            i.selected_text_range(false, window, cx)
-                .is_some_and(|s| !s.range.is_empty())
-        });
-        self.context_open = explicit
-            || self
-                .library
-                .draft()
-                .alternatives
-                .iter()
-                .any(|a| !a.detached && a.range == self.selected);
+        if self.selected != previous {
+            self.context_open = false;
+        }
         self.drafts_open = false;
+        self.lab_open = false;
         cx.notify();
     }
     fn new(
@@ -265,6 +282,9 @@ impl Verso {
             InputState::new(window, cx)
                 .multi_line(true)
                 .soft_wrap(true)
+                .context_menu_action("Add alternative", Box::new(OpenAlternative))
+                .context_menu_action("AI suggestion", Box::new(AiSuggestion))
+                .context_menu_action("Dim / undim", Box::new(DimPassage))
                 .default_value(library.draft().text.clone())
                 .placeholder("Start with a thought…")
         });
@@ -360,6 +380,8 @@ impl Verso {
             context_open: false,
             stash_open: false,
             drafts_open: false,
+            lab_open: false,
+            lab_guide: false,
             status,
             save_error: false,
             load_error,
@@ -497,6 +519,9 @@ impl Verso {
                         .is_some_and(|p| event["id"].as_str() == Some(&p.id))
                     {
                         let pending = self.pending.take().unwrap();
+                        if pending.task.is_some() && event["result"].is_object() {
+                            self.finish_lab(&pending, &event["result"], window, cx);
+                        }
                         if let Some(choices) = event["result"]["alternatives"].as_array() {
                             self.checkpoint();
                             if let Some(draft) = self
@@ -531,19 +556,6 @@ impl Verso {
             let old = self.selected.clone();
             self.capture(window, cx);
             if old != self.selected {
-                let explicit = self.editor.update(cx, |input, cx| {
-                    input
-                        .selected_text_range(false, window, cx)
-                        .is_some_and(|s| !s.range.is_empty())
-                });
-                self.context_open = explicit
-                    || self
-                        .library
-                        .draft()
-                        .alternatives
-                        .iter()
-                        .any(|a| !a.detached && a.range == self.selected);
-                self.drafts_open = false;
                 cx.notify();
             }
         }
@@ -578,13 +590,15 @@ impl Verso {
         };
         let id = uuid::Uuid::new_v4().to_string();
         let _ = selected;
-        self.context_open = true;
         self.pending = Some(Pending {
             id,
             draft: draft.id.clone(),
             text: draft.text.clone(),
             range: self.selected.clone(),
             instruction: self.instruction.read(cx).value().to_string(),
+            task: None,
+            reduction: None,
+            expected: None,
         });
         self.persist();
         if self.save_error || self.load_error {
@@ -649,6 +663,10 @@ impl Verso {
         self.stash_open = true;
         self.context_open = false;
         self.sync_editor(window, cx);
+    }
+    fn dim_passage(&mut self, _: &DimPassage, window: &mut Window, cx: &mut Context<Self>) {
+        self.capture(window, cx);
+        self.dim_selection(window, cx);
     }
     fn dim_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected.is_empty() {
@@ -794,30 +812,7 @@ impl Verso {
     }
     fn reading_view(&self, cx: &Context<Self>) -> impl IntoElement {
         let draft = self.library.draft();
-        let mut boundaries = vec![0, draft.text.len()];
-        for r in &draft.dimmed {
-            if draft.text.get(r.clone()).is_some() {
-                boundaries.extend([r.start, r.end]);
-            }
-        }
-        boundaries.sort_unstable();
-        boundaries.dedup();
-        let mut highlights = vec![];
-        for pair in boundaries.windows(2) {
-            if draft
-                .dimmed
-                .iter()
-                .any(|r| r.start <= pair[0] && r.end >= pair[1])
-            {
-                highlights.push((
-                    pair[0]..pair[1],
-                    HighlightStyle {
-                        color: Some(rgb(0xb8b6bd).into()),
-                        ..Default::default()
-                    },
-                ));
-            }
-        }
+        let highlights = self.text_highlights();
         let text = StyledText::new(draft.text.clone()).with_highlights(highlights);
         let layout = text.layout().clone();
         div()
@@ -920,7 +915,7 @@ fn main() {
                 items: vec![
                     MenuItem::action("Suggest Alternatives", Explore),
                     MenuItem::action("Read / Edit", ToggleReading),
-                    MenuItem::action("Open / Close Alternatives", ToggleContext),
+                    MenuItem::action("Open / Close Lab", ToggleLab),
                     MenuItem::action("Open / Close Overflow", ToggleStash),
                     MenuItem::action("Open / Close Drafts", ToggleDrafts),
                 ],

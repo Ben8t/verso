@@ -6,6 +6,8 @@ Verso carries additive extensions in `src/input/state.rs` and `src/input/element
 - `InputState::set_text_highlights` styles plain text ranges without changing
   the input's text, selection, IME composition, or undo history. Verso uses it
   to dim passages while writing.
+- `InputState::context_menu_action` adds application commands before the standard
+  editing commands, retaining native right-click selection and action dispatch.
 
 The editor, IME handling, text selection, and undo implementation remain upstream.
 Verso paints its own alternative markers using this geometry in `src/markers.rs`.

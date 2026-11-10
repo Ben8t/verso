@@ -317,6 +317,7 @@ pub struct InputState {
     /// Completion/CodeAction context menu
     pub(super) context_menu: Option<ContextMenu>,
     pub(super) mouse_context_menu: Entity<MouseContextMenu>,
+    pub(super) mouse_context_actions: Vec<(SharedString, Box<dyn Action>)>,
     /// A flag to indicate if we are currently inserting a completion item.
     pub(super) completion_inserting: bool,
     pub(super) hover_popover: Option<Entity<HoverPopover>>,
@@ -450,6 +451,7 @@ impl InputState {
             diagnostic_popover: None,
             context_menu: None,
             mouse_context_menu,
+            mouse_context_actions: Vec::new(),
             completion_inserting: false,
             hover_popover: None,
             hover_definition: HoverDefinition::default(),
@@ -466,6 +468,12 @@ impl InputState {
     /// Set Input to use multi line mode.
     ///
     /// Default rows is 2.
+    /// Append an application action before the standard editing commands.
+    pub fn context_menu_action(mut self, label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
+        self.mouse_context_actions.push((label.into(), action));
+        self
+    }
+
     pub fn multi_line(mut self, multi_line: bool) -> Self {
         self.mode = self.mode.multi_line(multi_line);
         self

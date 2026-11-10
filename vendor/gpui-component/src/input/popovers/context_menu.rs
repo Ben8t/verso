@@ -48,10 +48,16 @@ impl InputState {
         let has_paste = is_enable && cx.read_from_clipboard().is_some();
 
         let action_context = self.focus_handle.clone();
+        let actions: Vec<_> = self.mouse_context_actions.iter()
+            .map(|(label, action)| (label.clone(), action.boxed_clone())).collect();
         self.mouse_context_menu.update(cx, |this, cx| {
             this.mouse_position = event.position;
             this.menu.update(cx, |menu, cx| {
-                let new_menu = PopupMenu::new(cx)
+                let mut new_menu = PopupMenu::new(cx);
+                for (label, action) in actions {
+                    new_menu = new_menu.menu(label, action);
+                }
+                let new_menu = new_menu.separator()
                     .when(is_code_editor, |m| {
                         m.menu_with_enable(
                             t!("Input.Go to Definition"),

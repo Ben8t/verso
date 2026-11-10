@@ -17,11 +17,11 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 
 ## Writing
 
-- The draft opens by itself, with a white canvas, black monospace text, and quiet controls. Select text or place the caret in an existing alternative to open its context panel. **Esc** dismisses panels; clicking elsewhere closes the alternatives panel. The text column stays in place as panels open.
+- The draft opens by itself, with a white canvas, black monospace text, and quiet controls. Right-click a passage and choose **Add alternative** or **AI suggestion** to open its context panel. Selecting text, clicking dots, and cycling with arrow keys never open the panel. **Esc** dismisses panels; clicking another passage closes the alternatives panel. The text column stays in place as panels open.
 - Choose Word, Sentence, or Paragraph in the context panel. An explicit text selection takes precedence. Add a phrasing with **+ add** or Return.
 - Write another phrasing and choose **+ add**. Click any saved alternative to swap it into the draft; the previous wording takes its place.
-- Passages with alternatives have a fine violet underline and small dots beneath them in both editing and reading views. The filled dot marks the current wording. Click a hollow dot to swap in an alternative, or the filled dot to open its context. With the caret inside a passage, **← / →** cycle backward/forward through its alternatives, preserving the caret's character position. Modified arrows retain normal text navigation and selection.
-- **dim** fades a selected passage while editing and reading. Click dim again on the same passage to restore it. Dimming preserves the text and export includes it.
+- Passages with alternatives have a fine violet underline and small dots beneath them in both editing and reading views. The filled dot marks the current wording. Click a hollow dot to swap in an alternative. With the caret inside a passage, **← / →** cycle backward/forward through its alternatives, preserving the caret's character position. Modified arrows retain normal text navigation and selection.
+- Right-click **Dim / undim** fades a selected passage, or the word at the caret, without opening a panel. Use it again to restore the text. The context panel also has **dim**. Dimming preserves the text while editing, reading, and exporting.
 - Editing the current wording keeps its alternatives attached. If an edit removes or crosses the whole passage, its saved wording remains accessible in Overflow.
 - **Stash** moves a selected passage beside the draft. **Return to draft** appends it at the end.
 - **read** switches to a preview. **overflow** opens the stash only when needed. The **···** control opens the draft list.
@@ -42,6 +42,10 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 
 ## Writing partner
 
+The **LAB** button opens a floating menu with six checks: punctuation and typos, weak sentences, long sentences, convoluted sentences, words that clash with the tone, and hedges/filler. The guide explains each check. Marks appear inline while editing and reading; the Lab lists the exact passages and explanations. Click a result to find it in the draft, or clear the marks. Editing a marked passage removes its obsolete mark.
+
+Punctuation and typo corrections are previewed in the Lab before **Apply corrections**. The five trim controls keep an **Original** and approximately **10%**, **20%**, **30%**, or **50%** shorter versions. Saved versions, including their independent edits and annotations, survive restarting. Switching to Original restores its alternative wording and dimmed passages. Lab checks use separate durable conversations and never open the alternatives panel. If the draft changes during a request, stale marks are rejected and returned revisions are saved in Overflow.
+
 Choose **Sign in with ChatGPT**. Pi’s `openai-codex` provider performs browser OAuth using your ChatGPT subscription and automatically refreshes credentials. Verso stores its own credentials in macOS Keychain under `app.verso.providers`; it does not read another app’s auth files. API keys are not required. **Sign out** deletes Verso’s credential.
 
 The provider’s model catalog supplies the default model; set `VERSO_MODEL` to select another catalog model. Provider availability and subscription limits still apply. A model catalog entry does not guarantee account access. The integration uses Pi’s existing Codex subscription provider, which Pi labels legacy; a distributed product should migrate to the newer [Sign in with ChatGPT integration](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
@@ -60,6 +64,7 @@ Set `VERSO_DATA_DIR` to use an isolated library (useful for development). Draft 
 - `src/main.rs`: native GPUI workspace and editing interactions.
 - `src/workspace.rs`: quiet writing canvas and contextual panels.
 - `src/markers.rs`: glyph-aligned underlines and interactive alternative dots.
+- `src/lab.rs`: floating Lab menu, writing checks, revision previews, and trim controls.
 - `src/agent.rs`: child-process JSON-lines transport.
 - `agent/main.ts`: subscription OAuth, Keychain credential store, request routing.
 - `agent/runtime.ts`: Pi Durable harness and SQLite persistence.

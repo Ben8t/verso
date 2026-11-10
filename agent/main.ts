@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createModels, type Credential, type CredentialStore } from "@earendil-works/pi-ai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import { openRuntime } from "./runtime.ts";
+import { openRuntime, isLabTask } from "./runtime.ts";
 
 const exec = promisify(execFile);
 const emit = (value: object) => process.stdout.write(JSON.stringify(value) + "\n");
@@ -74,15 +74,19 @@ async function handle(request: any) {
       case "auth_reply": prompts.get(request.promptId)?.(request.value); prompts.delete(request.promptId); emit({id,result:{}}); break;
       case "cancel": login?.abort(); await Promise.all([...runtimes.values()].map(r => r.cancel())); emit({id,result:{}}); break;
       case "logout": if (generating || login) throw new Error("Cancel the current request before signing out"); await models.logout("openai-codex"); emit({ id, result: { signedIn: false, model: preferred } }); break;
-      case "suggest": {
+      case "suggest":
+      case "lab": {
         if (generating) throw new Error("A writing request is already running");
-        if (!/^[a-zA-Z0-9-]{1,80}$/.test(request.documentId) || typeof request.text !== "string" || typeof request.selected !== "string" || !request.selected.trim() || request.text.length > 200000) throw new Error("Invalid writing request");
+        const lab = request.method === "lab";
+        if (!/^[a-zA-Z0-9-]{1,80}$/.test(request.documentId) || typeof request.text !== "string" || !request.text.trim() || request.text.length > 200000 || (!lab && (typeof request.selected !== "string" || !request.selected.trim()))) throw new Error("Invalid writing request");
+        if (lab && (!isLabTask(request.task) || (request.task === "trim" && ![10,20,30,50].includes(request.reduction)))) throw new Error("Invalid Lab request");
         generating = true;
         try {
           if (!(await models.checkAuth("openai-codex"))) throw new Error("Sign in with ChatGPT first");
-          let runtime = runtimes.get(request.documentId);
-          if (!runtime) { runtime = await openRuntime(join(directory, `agent-${request.documentId}.sqlite`), models, {provider:"openai-codex", modelId:preferred}); runtimes.set(request.documentId, runtime); }
-          emit({ id, result: { alternatives: await runtime.suggest(String(id), request.text, request.selected, request.instruction ?? "") } });
+          const key = `${request.documentId}${lab ? "-lab" : ""}`;
+          let runtime = runtimes.get(key);
+          if (!runtime) { runtime = await openRuntime(join(directory, `agent-${key}.sqlite`), models, {provider:"openai-codex", modelId:preferred}, lab ? "lab" : "alternatives"); runtimes.set(key, runtime); }
+          emit({ id, result: lab ? await runtime.lab(String(id), request.text, request.task, request.reduction) : { alternatives: await runtime.suggest(String(id), request.text, request.selected, request.instruction ?? "") } });
         } finally { generating = false; }
         break;
       }
