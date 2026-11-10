@@ -1,5 +1,5 @@
 use gpui::{
-    App, AppContext as _, Context, Corner, DismissEvent, Entity, IntoElement, MouseDownEvent,
+    App, AppContext as _, Context, Corner, DismissEvent, Entity, IntoElement, MouseDownEvent, Focusable,
     ParentElement as _, Pixels, Point, Render, Styled, Subscription, Window, anchored, deferred,
     div, prelude::FluentBuilder as _, px,
 };
@@ -93,6 +93,9 @@ impl InputState {
 }
 
 impl MouseContextMenu {
+    pub(crate) fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.menu.focus_handle(cx));
+    }
     pub(crate) fn new(
         editor: Entity<InputState>,
         window: &mut Window,

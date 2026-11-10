@@ -43,6 +43,9 @@ fn canonical_target(path: &Path) -> Result<PathBuf, String> {
 }
 
 impl SourceFile {
+    pub fn is_markdown(&self) -> bool {
+        markdown(&self.path)
+    }
     fn contents(&self, draft: &Draft) -> String {
         let text = draft.text.replace("\r\n", "\n");
         let mut contents = if self.layout.markdown_title {

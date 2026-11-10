@@ -465,15 +465,29 @@ impl InputState {
         }
     }
 
-    /// Set Input to use multi line mode.
-    ///
-    /// Default rows is 2.
     /// Append an application action before the standard editing commands.
     pub fn context_menu_action(mut self, label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
         self.mouse_context_actions.push((label.into(), action));
         self
     }
 
+    /// Whether an editor popup currently owns keyboard navigation.
+    pub fn context_menu_is_open(&self, cx: &App) -> bool {
+        self.is_context_menu_open(cx)
+    }
+
+    /// Open the editor's normal context menu at the caret, retaining selection.
+    pub fn show_context_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cursor = self.cursor();
+        let position = self.line_and_position_for_offset(cursor).2
+            .map(|p| self.last_bounds.map(|b| b.origin).unwrap_or(self.input_bounds.origin) + p + point(px(0.), window.line_height()))
+            .unwrap_or(self.input_bounds.origin + point(px(0.), window.line_height()));
+        let offset = if self.selected_range.is_empty() {cursor} else {self.selected_range.start};
+        self.handle_right_click_menu(&MouseDownEvent {button:MouseButton::Right,position,..Default::default()},offset,window,cx);
+        self.mouse_context_menu.update(cx, |menu, cx| menu.focus(window, cx));
+    }
+
+    /// Set Input to use multi line mode. Default rows is 2.
     pub fn multi_line(mut self, multi_line: bool) -> Self {
         self.mode = self.mode.multi_line(multi_line);
         self

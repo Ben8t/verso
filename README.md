@@ -24,6 +24,7 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 - Right-click **Dim / undim** fades a selected passage, or the word at the caret, without opening a panel. Use it again to restore the text. The context panel also has **dim**. Dimming preserves the text while editing, reading, and exporting.
 - Editing the current wording keeps its alternatives attached. If an edit removes or crosses the whole passage, its saved wording remains accessible in Overflow.
 - **Stash** moves a selected passage beside the draft. **Return to draft** appends it at the end.
+- Right-click **Move to Overflow** moves the selection there directly. **⌘K** opens the same right-click actions at the caret; use arrow keys and Return to choose an action. The selection is preserved.
 - **read** switches to a preview. **overflow** opens the stash only when needed. The **···** control opens the draft list.
 - **copy ↗** copies the title and draft as Markdown. You can paste existing text into any draft.
 - **File → Open Text or Markdown** opens a local file and remembers its location. **⌘S** saves back to that file. **Save As…** (**⌘⇧S**) chooses a new location; an unsaved draft asks for a location on its first save. The filename appears above the draft, with **•** while file edits are unsaved. Text files stay plain text; existing Markdown headings, line endings, and UTF-8 BOMs are preserved. If another app changes the file, Save asks you to use Save As instead of overwriting it. **Export Markdown…** saves a separate copy.
@@ -34,6 +35,7 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 | ⌘N | New draft |
 | ⌘S | Save to the current file (choose a location on first save) |
 | ⌘O | Import text or Markdown |
+| ⌘K | Open writing actions at the caret |
 | ⌘⇧S | Save As… |
 | ⌘Return | Suggest alternatives |
 | ⌘⇧R | Read/edit |
@@ -41,6 +43,8 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 | ⌘Z / ⌘⇧Z | Native text undo/redo |
 
 ## Writing partner
+
+Markdown drafts keep their source editable with bold, italic, code, heading, and link styling. **read** renders headings, clickable web/email links, bullet and numbered lists, nested lists, task lists, emphasis, strikethrough, code blocks, blockquotes, and dividers. Reference links work too. Images are shown as linked alt text. Alternative dots, dimmed passages, and Lab highlights map back to the Markdown source, including Unicode and escaped text. `.txt` files keep their plain text view; saved Markdown remains source text.
 
 The **LAB** button opens a compact floating menu with six checks: punctuation and typos, weak sentences, long sentences, convoluted sentences, words that clash with the tone, and hedges/filler. Click a marking check to highlight passages directly in the draft; the menu closes to reveal the text. Click the same check again to hide or show its saved highlights without another AI request. Checks work independently, with a checkmark for visible results and a hollow circle for hidden results. Use **×** beside a check to remove its results, **Remove all highlights** to clear every check, or right-click a passage and choose **Remove highlight**. Editing a marked passage removes its obsolete mark. Highlight visibility persists across restarts and trim versions.
 
@@ -66,6 +70,7 @@ Set `VERSO_DATA_DIR` to use an isolated library (useful for development). Draft 
 - `src/markers.rs`: glyph-aligned underlines and interactive alternative dots.
 - `src/lab.rs`: floating Lab menu, writing checks, revision previews, and trim controls.
 - `src/files.rs`, `src/file_actions.rs`: local file bindings, native Open/Save/Save As, atomic writes, and external-change detection.
+- `src/markdown_support.rs`, `src/markdown_view.rs`: Markdown parsing, source mapping, formatting, and reading view.
 - `src/agent.rs`: child-process JSON-lines transport.
 - `agent/main.ts`: subscription OAuth, Keychain credential store, request routing.
 - `agent/runtime.ts`: Pi Durable harness and SQLite persistence.
@@ -77,6 +82,6 @@ npm run check
 npm test
 ```
 
-Tests cover Unicode anchors, editable alternative slots, alternative swaps, stale selections, dimmed passages, provider-output validation, SQLite reopen/idempotent inference, and recovery after killing a process during inference using Pi’s faux provider. Rich text and notarized standalone distribution are not implemented.
+Tests cover Markdown parsing and source mapping, Unicode anchors, editable alternative slots, alternative swaps, stale selections, dimmed passages, local file saving, provider-output validation, SQLite reopen/idempotent inference, and recovery after killing a process during inference using Pi’s faux provider. Apple notarization is not implemented.
 
 Primary integration references: [GPUI](https://www.gpui.rs/), [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable), [Pi model/auth APIs](https://github.com/earendil-works/pi/tree/main/packages/ai), [OpenAI authentication](https://learn.chatgpt.com/docs/app-server#auth-endpoints).

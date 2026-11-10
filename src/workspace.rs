@@ -255,6 +255,9 @@ impl Verso {
 
 impl Render for Verso {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.markdown.source != self.library.draft().text {
+            self.markdown = markdown_support::MarkdownDocument::parse(&self.library.draft().text);
+        }
         let draft = self.library.draft();
         let highlights = self.text_highlights();
         self.editor
@@ -283,6 +286,8 @@ impl Render for Verso {
             .on_action(cx.listener(Self::ai_suggestion))
             .on_action(cx.listener(Self::dim_passage))
             .on_action(cx.listener(Self::remove_highlight))
+            .on_action(cx.listener(Self::move_to_overflow))
+            .on_action(cx.listener(Self::writing_actions))
             .on_action(cx.listener(Self::toggle_lab))
             .child(
                 div()
@@ -348,15 +353,18 @@ impl Render for Verso {
                                 .h_full()
                                 .flex()
                                 .flex_col()
-                                .child(
+                                .child(if self.reading && self.markdown_enabled() {
+                                    self.markdown_title().into_any_element()
+                                } else {
                                     Input::new(&self.title)
                                         .appearance(false)
                                         .p_0()
                                         .mb_8()
                                         .font_family("Menlo")
-                                        .text_size(px(16.))
-                                        .font_weight(FontWeight::BOLD),
-                                )
+                                        .text_size(px(if self.reading { 26. } else { 16. }))
+                                        .font_weight(FontWeight::BOLD)
+                                        .into_any_element()
+                                })
                                 .child(
                                     div()
                                         .relative()

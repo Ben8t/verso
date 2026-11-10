@@ -4,8 +4,8 @@
   <key>CFBundleName</key><string>Verso</string>
   <key>CFBundleDisplayName</key><string>Verso</string>
   <key>CFBundleIdentifier</key><string>app.verso.writer</string>
-  <key>CFBundleVersion</key><string>3</string>
-  <key>CFBundleShortVersionString</key><string>0.2.1</string>
+  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleShortVersionString</key><string>0.3.0</string>
   <key>CFBundleExecutable</key><string>verso</string>
   <key>CFBundleIconFile</key><string>Verso</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>

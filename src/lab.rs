@@ -276,7 +276,7 @@ impl Verso {
         cx.notify();
     }
 
-    pub(crate) fn text_highlights(&self) -> Vec<(Range<usize>, HighlightStyle)> {
+    pub(crate) fn annotation_highlights(&self) -> Vec<(Range<usize>, HighlightStyle)> {
         let draft = self.library.draft();
         let mut bounds = vec![0, draft.text.len()];
         for r in draft

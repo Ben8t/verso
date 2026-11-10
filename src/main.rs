@@ -3,6 +3,8 @@ mod document;
 mod file_actions;
 mod files;
 mod lab;
+mod markdown_support;
+mod markdown_view;
 mod markers;
 mod workspace;
 
@@ -41,6 +43,8 @@ actions!(
         AiSuggestion,
         DimPassage,
         RemoveHighlight,
+        MoveToOverflow,
+        WritingActions,
         ToggleLab
     ]
 );
@@ -80,6 +84,7 @@ struct Verso {
     drafts_open: bool,
     lab_open: bool,
     saving_file: bool,
+    markdown: markdown_support::MarkdownDocument,
     status: String,
     save_error: bool,
     load_error: bool,
@@ -195,10 +200,17 @@ impl Verso {
                 input.set_cursor_position(position, window, cx);
             });
         }
-        self.editor.update(cx, |input, cx| input.focus(window, cx));
+        if self.reading {
+            window.focus(&self.focus_handle);
+        } else {
+            self.editor.update(cx, |input, cx| input.focus(window, cx));
+        }
         cx.notify();
     }
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editor.read(cx).context_menu_is_open(cx) {
+            return;
+        }
         if event.keystroke.key == "escape"
             && !event.keystroke.modifiers.modified()
             && (self.context_open || self.stash_open || self.drafts_open || self.lab_open)
@@ -289,6 +301,7 @@ impl Verso {
                 .context_menu_action("Add alternative", Box::new(OpenAlternative))
                 .context_menu_action("AI suggestion", Box::new(AiSuggestion))
                 .context_menu_action("Dim / undim", Box::new(DimPassage))
+                .context_menu_action("Move to Overflow", Box::new(MoveToOverflow))
                 .context_menu_action("Remove highlight", Box::new(RemoveHighlight))
                 .default_value(library.draft().text.clone())
                 .placeholder("Start with a thought…")
@@ -370,6 +383,7 @@ impl Verso {
         })
         .detach();
         let pending = library.pending.clone();
+        let markdown = markdown_support::MarkdownDocument::parse(&library.draft().text);
         Self {
             focus_handle,
             library,
@@ -387,6 +401,7 @@ impl Verso {
             drafts_open: false,
             lab_open: false,
             saving_file: false,
+            markdown,
             status,
             save_error: false,
             load_error,
@@ -651,6 +666,15 @@ impl Verso {
             .update(cx, |i, cx| i.set_value("", window, cx));
         cx.notify();
     }
+    fn move_to_overflow(
+        &mut self,
+        _: &MoveToOverflow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.capture(window, cx);
+        self.stash_selection(window, cx);
+    }
     fn stash_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.reading && self.editor.read(cx).focus_handle(cx).is_focused(window) {
             self.capture(window, cx);
@@ -691,6 +715,18 @@ impl Verso {
         self.persist();
         cx.notify();
     }
+    fn writing_actions(&mut self, _: &WritingActions, window: &mut Window, cx: &mut Context<Self>) {
+        self.reading = false;
+        self.lab_open = false;
+        let editor = self.editor.clone();
+        window.on_next_frame(move |window, cx| {
+            editor.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.show_context_menu(window, cx);
+            });
+        });
+        cx.notify();
+    }
     fn export(&mut self, cx: &mut Context<Self>) {
         let draft = self.library.draft();
         let contents = format!("# {}\n\n{}\n", draft.title, draft.text);
@@ -726,7 +762,10 @@ impl Verso {
             }),
         )
     }
-    fn reading_view(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn reading_view(&self, cx: &Context<Self>) -> AnyElement {
+        if self.markdown_enabled() {
+            return self.markdown_reading_view(cx).into_any_element();
+        }
         let draft = self.library.draft();
         let highlights = self.text_highlights();
         let text = StyledText::new(draft.text.clone()).with_highlights(highlights);
@@ -747,6 +786,7 @@ impl Verso {
                     .child(text)
                     .child(self.marker_overlay(markers::MarkerSource::Reading(layout), cx)),
             )
+            .into_any_element()
     }
 }
 
@@ -788,6 +828,7 @@ fn main() {
             KeyBinding::new("cmd-shift-r", ToggleReading, None),
             KeyBinding::new("cmd-alt-z", UndoOperation, None),
             KeyBinding::new("cmd-o", ImportFile, None),
+            KeyBinding::new("cmd-k", WritingActions, None),
             KeyBinding::new("cmd-shift-s", SaveAs, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -831,6 +872,7 @@ fn main() {
                 name: "Writing".into(),
                 items: vec![
                     MenuItem::action("Suggest Alternatives", Explore),
+                    MenuItem::action("Writing Actions", WritingActions),
                     MenuItem::action("Read / Edit", ToggleReading),
                     MenuItem::action("Open / Close Lab", ToggleLab),
                     MenuItem::action("Open / Close Overflow", ToggleStash),
