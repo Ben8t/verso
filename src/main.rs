@@ -1,4 +1,5 @@
 mod agent;
+mod command_palette;
 mod document;
 mod file_actions;
 mod files;
@@ -76,6 +77,11 @@ struct Verso {
     alternative: Entity<InputState>,
     instruction: Entity<InputState>,
     auth_reply: Entity<InputState>,
+    command_query: Entity<InputState>,
+    palette_open: bool,
+    palette_index: usize,
+    palette_scroll: ScrollHandle,
+    palette_return_focus: Option<FocusHandle>,
     selected: Range<usize>,
     scope: String,
     reading: bool,
@@ -208,6 +214,9 @@ impl Verso {
         cx.notify();
     }
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_key(event, window, cx) {
+            return;
+        }
         if self.editor.read(cx).context_menu_is_open(cx) {
             return;
         }
@@ -320,7 +329,16 @@ impl Verso {
             cx.new(|cx| InputState::new(window, cx).placeholder("A little warmer, more concise…"));
         let auth_reply =
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste callback URL if needed"));
+        let command_query =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search commands…"));
         let mut subscriptions = vec![
+            cx.subscribe_in(&command_query, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.palette_index = 0;
+                    this.palette_scroll.scroll_to_top_of_item(0);
+                    cx.notify();
+                }
+            }),
             cx.subscribe_in(&editor, window, |this, input, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.checkpoint();
@@ -393,6 +411,11 @@ impl Verso {
             alternative,
             instruction,
             auth_reply,
+            command_query,
+            palette_open: false,
+            palette_index: 0,
+            palette_scroll: ScrollHandle::new(),
+            palette_return_focus: None,
             selected: 0..0,
             scope: "Word".into(),
             reading: false,
@@ -715,18 +738,6 @@ impl Verso {
         self.persist();
         cx.notify();
     }
-    fn writing_actions(&mut self, _: &WritingActions, window: &mut Window, cx: &mut Context<Self>) {
-        self.reading = false;
-        self.lab_open = false;
-        let editor = self.editor.clone();
-        window.on_next_frame(move |window, cx| {
-            editor.update(cx, |input, cx| {
-                input.focus(window, cx);
-                input.show_context_menu(window, cx);
-            });
-        });
-        cx.notify();
-    }
     fn export(&mut self, cx: &mut Context<Self>) {
         let draft = self.library.draft();
         let contents = format!("# {}\n\n{}\n", draft.title, draft.text);
@@ -872,7 +883,7 @@ fn main() {
                 name: "Writing".into(),
                 items: vec![
                     MenuItem::action("Suggest Alternatives", Explore),
-                    MenuItem::action("Writing Actions", WritingActions),
+                    MenuItem::action("Command Palette…", WritingActions),
                     MenuItem::action("Read / Edit", ToggleReading),
                     MenuItem::action("Open / Close Lab", ToggleLab),
                     MenuItem::action("Open / Close Overflow", ToggleStash),

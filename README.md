@@ -24,7 +24,7 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 - Right-click **Dim / undim** fades a selected passage, or the word at the caret, without opening a panel. Use it again to restore the text. The context panel also has **dim**. Dimming preserves the text while editing, reading, and exporting.
 - Editing the current wording keeps its alternatives attached. If an edit removes or crosses the whole passage, its saved wording remains accessible in Overflow.
 - **Stash** moves a selected passage beside the draft. **Return to draft** appends it at the end.
-- Right-click **Move to Overflow** moves the selection there directly. **⌘K** opens the same right-click actions at the caret; use arrow keys and Return to choose an action. The selection is preserved.
+- Right-click **Move to Overflow** moves the selection there directly. **⌘K** opens a searchable command palette for writing actions, files, views, and the Lab. Type to filter, use ↑/↓ (or Tab/Shift-Tab) to choose, and press Return to run. Escape or clicking outside closes it and restores focus. Your passage selection is preserved.
 - **read** switches to a preview. **overflow** opens the stash only when needed. The **···** control opens the draft list.
 - **copy ↗** copies the title and draft as Markdown. You can paste existing text into any draft.
 - **File → Open Text or Markdown** opens a local file and remembers its location. **⌘S** saves back to that file. **Save As…** (**⌘⇧S**) chooses a new location; an unsaved draft asks for a location on its first save. The filename appears above the draft, with **•** while file edits are unsaved. Text files stay plain text; existing Markdown headings, line endings, and UTF-8 BOMs are preserved. If another app changes the file, Save asks you to use Save As instead of overwriting it. **Export Markdown…** saves a separate copy.
@@ -35,7 +35,7 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 | ⌘N | New draft |
 | ⌘S | Save to the current file (choose a location on first save) |
 | ⌘O | Import text or Markdown |
-| ⌘K | Open writing actions at the caret |
+| ⌘K | Open the command palette |
 | ⌘⇧S | Save As… |
 | ⌘Return | Suggest alternatives |
 | ⌘⇧R | Read/edit |

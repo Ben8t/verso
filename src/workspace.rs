@@ -265,6 +265,7 @@ impl Render for Verso {
         let words = draft.text.split_whitespace().count();
         let characters = draft.text.chars().count();
         div()
+            .relative()
             .track_focus(&self.focus_handle)
             .size_full()
             .flex()
@@ -452,5 +453,8 @@ impl Render for Verso {
                             .on_click(cx.listener(|s, _, _, cx| s.export(cx))),
                     ),
             )
+            .when(self.palette_open, |this| {
+                this.child(self.command_palette(cx))
+            })
     }
 }
