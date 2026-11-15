@@ -18,6 +18,11 @@ enum Command {
     Copy,
     Export,
     Undo,
+    Keep,
+    ZoomIn,
+    ZoomOut,
+    ResetZoom,
+    Newsreader,
     GeistSans,
     GeistSerif,
     Menlo,
@@ -143,6 +148,41 @@ const ENTRIES: &[Entry] = &[
         detail: "Undo an alternative, dim, or Overflow change",
         aliases: "restore revert",
         shortcut: "⌥⌘Z",
+    },
+    Entry {
+        command: Command::Keep,
+        label: "Keep this wording",
+        detail: "Apply the current take and remove the others",
+        aliases: "accept apply commit settle resolve clear alternatives",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::ZoomIn,
+        label: "Zoom in",
+        detail: "Make the writing text larger",
+        aliases: "bigger larger text size font scale",
+        shortcut: "⌘+",
+    },
+    Entry {
+        command: Command::ZoomOut,
+        label: "Zoom out",
+        detail: "Make the writing text smaller",
+        aliases: "smaller text size font scale",
+        shortcut: "⌘−",
+    },
+    Entry {
+        command: Command::ResetZoom,
+        label: "Actual size",
+        detail: "Reset the writing text to 100%",
+        aliases: "zoom reset default text size",
+        shortcut: "⌘0",
+    },
+    Entry {
+        command: Command::Newsreader,
+        label: "Font: Newsreader",
+        detail: "Write with the house serif",
+        aliases: "typeface typography serif book appearance default",
+        shortcut: "",
     },
     Entry {
         command: Command::GeistSans,
@@ -283,6 +323,7 @@ impl Verso {
         if matches!(
             command,
             Command::Alternative
+                | Command::Keep
                 | Command::Suggest
                 | Command::Dim
                 | Command::Overflow
@@ -311,6 +352,11 @@ impl Verso {
                 self.drafts_open = false;
                 self.toggle_drafts(&ToggleDrafts, window, cx);
             }
+            Command::Keep => self.keep_alternative(&KeepAlternative, window, cx),
+            Command::ZoomIn => self.zoom_in(&ZoomIn, window, cx),
+            Command::ZoomOut => self.zoom_out(&ZoomOut, window, cx),
+            Command::ResetZoom => self.reset_zoom(&ResetZoom, window, cx),
+            Command::Newsreader => self.use_newsreader(&UseNewsreader, window, cx),
             Command::GeistSans => self.use_geist_sans(&UseGeistSans, window, cx),
             Command::GeistSerif => self.use_geist_serif(&UseGeistSerif, window, cx),
             Command::Menlo => self.use_menlo(&UseMenlo, window, cx),
@@ -327,11 +373,11 @@ impl Verso {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0x00000020))
+            .bg(rgba(0xf5f3ef8c))
             .flex()
             .justify_center()
             .items_start()
-            .pt(px(96.))
+            .pt(px(110.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|s, _, w, cx| {
@@ -342,44 +388,59 @@ impl Verso {
             .child(
                 div()
                     .id("command-palette")
-                    .w(px(560.))
+                    .w(px(580.))
                     .flex_shrink_0()
                     .max_w(relative(0.9))
                     .bg(rgb(PAPER))
                     .border_1()
-                    .border_color(rgb(LINE))
-                    .rounded_lg()
+                    .border_color(rgb(RULE))
+                    .rounded(px(RADIUS + 6.))
                     .shadow_lg()
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
-                        div().p_4().border_b_1().border_color(rgb(LINE)).child(
-                            Input::new(&self.command_query)
-                                .appearance(false)
-                                .p_0()
-                                .text_size(px(15.)),
-                        ),
+                        div()
+                            .px(px(18.))
+                            .py(px(16.))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .border_b_1()
+                            .border_color(rgb(LINE))
+                            .child(kbd("⌘K"))
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.command_query)
+                                        .appearance(false)
+                                        .p_0()
+                                        .font_family(typography::READING)
+                                        .text_size(px(20.)),
+                                ),
+                            ),
                     )
                     .child(
                         div()
                             .id("command-results")
-                            .max_h(px(336.))
+                            .max_h(px(400.))
                             .overflow_y_scroll()
                             .track_scroll(&self.palette_scroll)
-                            .p_2()
+                            .p(px(6.))
                             .when(matches.is_empty(), |this| {
                                 this.child(
                                     div()
                                         .p_4()
-                                        .text_size(px(13.))
+                                        .font_family(typography::READING)
+                                        .italic()
+                                        .text_size(px(15.))
                                         .text_color(rgb(MUTED))
-                                        .child("No matching commands"),
+                                        .child("No command matches. Try “font”, “drafts” or “overflow”."),
                                 )
                             })
                             .children(matches.iter().enumerate().map(|(position, &index)| {
                                 let entry = &ENTRIES[index];
                                 let command = entry.command;
                                 let font = match command {
+                                    Command::Newsreader => Some(typography::WritingFont::Newsreader),
                                     Command::GeistSans => Some(typography::WritingFont::GeistSans),
                                     Command::GeistSerif => {
                                         Some(typography::WritingFont::GeistSerif)
@@ -387,16 +448,23 @@ impl Verso {
                                     Command::Menlo => Some(typography::WritingFont::Menlo),
                                     _ => None,
                                 };
+                                let on = position == self.palette_index;
+                                let hint = if font == Some(self.library.writing_font) {
+                                    "✓"
+                                } else {
+                                    entry.shortcut
+                                };
                                 div()
                                     .id(("command", index))
                                     .px_3()
-                                    .py_2()
-                                    .rounded_md()
+                                    .py(px(7.))
+                                    .rounded(px(RADIUS))
                                     .flex()
                                     .items_center()
                                     .justify_between()
+                                    .gap_4()
                                     .cursor_pointer()
-                                    .when(position == self.palette_index, |this| this.bg(rgb(LINE)))
+                                    .when(on, |this| this.bg(rgb(INK)).text_color(rgb(PAPER)))
                                     .on_mouse_move(cx.listener(move |s, _, _, cx| {
                                         if s.palette_index != position {
                                             s.palette_index = position;
@@ -412,40 +480,59 @@ impl Verso {
                                         div()
                                             .flex()
                                             .flex_col()
-                                            .gap_1()
+                                            .gap(px(2.))
                                             .child(
                                                 div()
                                                     .text_size(px(13.))
                                                     .when_some(font, |this, font| {
                                                         this.font_family(font.family())
+                                                            .text_size(px(15.))
                                                     })
                                                     .child(entry.label),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.))
-                                                    .text_color(rgb(MUTED))
+                                                    .text_size(px(11.))
+                                                    .text_color(if on {
+                                                        rgba(0xf5f3efa6)
+                                                    } else {
+                                                        rgb(MUTED)
+                                                    })
                                                     .child(entry.detail),
                                             ),
                                     )
-                                    .child(div().text_size(px(11.)).text_color(rgb(MUTED)).child(
-                                        if font == Some(self.library.writing_font) {
-                                            "✓"
-                                        } else {
-                                            entry.shortcut
-                                        },
-                                    ))
+                                    .when(!hint.is_empty(), |this| {
+                                        this.child(
+                                            div()
+                                                .font_family(typography::INTERFACE)
+                                                .text_size(px(10.5))
+                                                .px(px(6.))
+                                                .border_1()
+                                                .border_color(if on {
+                                                    rgba(0xf5f3ef59)
+                                                } else {
+                                                    rgb(LINE)
+                                                })
+                                                .rounded(px(RADIUS * 0.6))
+                                                .text_color(rgb(if on { PAPER } else { MUTED }))
+                                                .child(hint),
+                                        )
+                                    })
                             })),
                     )
                     .child(
                         div()
-                            .px_4()
-                            .py_2()
+                            .px(px(16.))
+                            .py(px(9.))
+                            .flex()
+                            .gap_4()
                             .border_t_1()
                             .border_color(rgb(LINE))
-                            .text_size(px(10.))
+                            .text_size(px(11.))
                             .text_color(rgb(MUTED))
-                            .child("↑ ↓ to navigate     ↵ to run     esc to close"),
+                            .child("↑↓ choose")
+                            .child("↩ run")
+                            .child("esc close"),
                     ),
             )
     }

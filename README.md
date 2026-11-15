@@ -11,24 +11,25 @@ npm ci
 cargo run --locked
 ```
 
-Build an optimized, self-contained app with `zsh scripts/bundle.sh`; use `zsh scripts/bundle.sh debug` for a development build. The app icon is built from `assets/app-icon.png` into all macOS sizes by `scripts/icon.swift`. The app bundles a checksum-verified official Node 24 runtime and only production npm dependencies, so running it needs no Node, Homebrew, Rust, or checkout. `VERSO_NODE` can override its bundled runtime during development.
+Build an optimized, self-contained app with `zsh scripts/bundle.sh`; use `zsh scripts/bundle.sh debug` for a development build. The app icon is built from `assets/app-icon.png` into all macOS sizes by `scripts/icon.swift`; the artwork depicts two quotation marks in porcelain and glass on a dark tile. The app bundles a checksum-verified official Node 24 runtime and only production npm dependencies, so running it needs no Node, Homebrew, Rust, or checkout. `VERSO_NODE` can override its bundled runtime during development.
 
 Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 checksum in `dist`. Drag **Verso** into **Applications** and launch it there. The build targets the current Mac architecture. Signing is ad-hoc by default, with `VERSO_SIGN_IDENTITY` available for a signing identity. Apple notarization is a separate distribution step and is not included. Replacing the app preserves drafts and Keychain sign-in.
 
 ## Writing
 
-- The draft opens by itself, with a white canvas, black monospace text, and quiet controls. Right-click a passage and choose **Add alternative** or **AI suggestion** to open its context panel. Selecting text, clicking dots, and cycling with arrow keys never open the panel. **Esc** dismisses panels; clicking another passage closes the alternatives panel. The text column stays in place as panels open.
-- Choose Word, Sentence, or Paragraph in the context panel. An explicit text selection takes precedence. Add a phrasing with **+ add** or Return.
-- Write another phrasing and choose **+ add**. Click any saved alternative to swap it into the draft; the previous wording takes its place.
-- Passages with alternatives have a fine violet underline and small dots beneath them in both editing and reading views. The filled dot marks the current wording. Click a hollow dot to swap in an alternative. With the caret inside a passage, **← / →** cycle backward/forward through its alternatives, preserving the caret's character position. Modified arrows retain normal text navigation and selection.
+- The draft opens by itself on warm paper, set in Newsreader with a Geist Mono interface. Drafts open on the left; alternatives and Overflow open on the right; everything else lives in **⌘K**. Right-click a passage and choose **Add alternative** or **AI suggestion** to open the alternatives panel. Selecting text, clicking dots, and cycling with arrow keys never open the panel. **Esc** dismisses panels; clicking another passage closes the alternatives panel. The text column stays in place as panels open.
+- The panel quotes the passage it will change: your selection, the passage with alternatives under the caret, or else the word at the caret (without surrounding punctuation). Select a sentence or paragraph to work on it. Add a phrasing with **↩** or Return.
+- Write another phrasing and press Return. Click any saved alternative to swap it into the draft; the previous wording takes its place.
+- **Keep** on a take applies it and removes the other takes, clearing the underline and dots. It sits next to **Current**; click another take first to keep that one. Right-click **Keep this wording** or search “keep” in **⌘K** does the same for the passage at the caret. **⌘⌥Z** brings the takes back.
+- Passages with alternatives have a fine grey underline and small dots beneath them in both editing and reading views. The filled dot marks the current wording. Click a hollow dot to swap in an alternative. With the caret inside a passage, **← / →** cycle backward/forward through its alternatives, preserving the caret's character position. Modified arrows retain normal text navigation and selection.
 - Right-click **Dim / undim** fades a selected passage, or the word at the caret, without opening a panel. Use it again to restore the text. The context panel also has **dim**. Dimming preserves the text while editing, reading, and exporting.
 - Editing the current wording keeps its alternatives attached. If an edit removes or crosses the whole passage, its saved wording remains accessible in Overflow.
 - Switching alternatives with arrows, dots, or panel choices keeps the editor viewport and caret in place.
 - **Stash** moves a selected passage beside the draft. **Return to draft** appends it at the end.
 - Right-click **Move to Overflow** moves the selection there directly. **⌘K** opens a searchable command palette for writing actions, files, views, and the Lab. Type to filter, use ↑/↓ (or Tab/Shift-Tab) to choose, and press Return to run. Escape or clicking outside closes it and restores focus. Your passage selection is preserved.
-- Choose **Geist Sans**, **Geist Serif**, or **Menlo** from **Writing → Font** or search “font” in **⌘K**. The choice applies to titles, editing, and reading, and is remembered across drafts and restarts. Geist Sans includes regular, bold, italic, and bold italic; Geist Serif uses Vercel’s Regular face. Geist fonts are bundled for offline use; their [SIL Open Font License](assets/fonts/LICENSE.txt) ships with the app.
-- **read** switches to a preview. **overflow** opens the stash only when needed. The **···** control opens the draft list.
-- **copy ↗** copies the title and draft as Markdown. You can paste existing text into any draft.
+- Choose **Newsreader** (the default), **Geist Sans**, **Geist Serif**, or **Menlo** from **Writing → Font** or search “font” in **⌘K**. The choice applies to titles, editing, and reading, and is remembered across drafts and restarts. Libraries from before the Newsreader house style switch to it once; a later choice sticks. Newsreader titles use its 72pt display cut. Fonts are bundled for offline use; their SIL Open Font Licenses ([Geist](assets/fonts/LICENSE.txt), [Newsreader](assets/fonts/Newsreader-LICENSE.txt)) ship with the app.
+- **Read** in the status bar switches to a preview. **Overflow** appears there only when something has been set aside. Click the file name at the top to open the draft list. **⌘K Commands** opens the palette.
+- **Copy ↗** copies the title and draft as Markdown. You can paste existing text into any draft.
 - **File → Open Text or Markdown** opens a local file and remembers its location. **⌘S** saves back to that file. **Save As…** (**⌘⇧S**) chooses a new location; an unsaved draft asks for a location on its first save. The filename appears above the draft, with **•** while file edits are unsaved. Text files stay plain text; existing Markdown headings, line endings, and UTF-8 BOMs are preserved. If another app changes the file, Save asks you to use Save As instead of overwriting it. **Export Markdown…** saves a separate copy.
 - Drafts, alternatives, dimmed passages, and the stash autosave locally.
 
@@ -38,6 +39,7 @@ Run `zsh scripts/package-dmg.sh` to create a compressed disk image and SHA-256 c
 | ⌘S | Save to the current file (choose a location on first save) |
 | ⌘O | Import text or Markdown |
 | ⌘K | Open the command palette |
+| ⌘+ / ⌘− / ⌘0 | Zoom writing text in / out / back to 100% (remembered) |
 | ⌘⇧S | Save As… |
 | ⌘Return | Suggest alternatives |
 | ⌘⇧R | Read/edit |

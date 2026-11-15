@@ -10,7 +10,7 @@ mod markers;
 mod typography;
 mod workspace;
 
-use document::{Draft, Library, Pending, byte_from_utf16, scoped_range};
+use document::{Draft, Library, Pending, byte_from_utf16, passage_range};
 use gpui::prelude::*;
 use gpui::*;
 use gpui_component::{
@@ -20,12 +20,21 @@ use gpui_component::{
 use serde_json::{Value, json};
 use std::{ops::Range, path::PathBuf, time::Duration};
 
-const PAPER: u32 = 0xffffff;
-const PANEL: u32 = 0xfafafa;
-const INK: u32 = 0x000000;
-const MUTED: u32 = 0x86828c;
-const LINE: u32 = 0xecebee;
-const GREEN: u32 = 0x8a7ba8;
+// House palette, from the brand engine (design/brand-engine).
+const PAPER: u32 = 0xf5f3ef;
+const PANEL: u32 = 0xf1efe9;
+const INK: u32 = 0x24201a;
+const MUTED: u32 = 0x877f71;
+/// Hairlines: ink at 13% over paper.
+const LINE: u32 = 0xdcd9d3;
+/// Stronger rules and control outlines: ink at 28% over paper.
+const RULE: u32 = 0xbbb8b3;
+/// Hover wash: ink at 5% over paper.
+const TINT: u32 = 0xebe8e3;
+/// Alternatives: underline, dots and the current-choice marker.
+const SIGNAL: u32 = 0x969696;
+const ERROR: u32 = 0xb4553f;
+const RADIUS: f32 = 9.;
 
 actions!(
     verso,
@@ -50,7 +59,12 @@ actions!(
         ToggleLab,
         UseGeistSans,
         UseGeistSerif,
-        UseMenlo
+        UseMenlo,
+        UseNewsreader,
+        KeepAlternative,
+        ZoomIn,
+        ZoomOut,
+        ResetZoom
     ]
 );
 
@@ -59,17 +73,38 @@ fn pill(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Di
         .id(id)
         .px_3()
         .py_2()
-        .rounded_md()
+        .rounded(px(RADIUS * 0.6))
         .text_size(px(12.))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(LINE)))
+        .hover(|s| s.bg(rgb(TINT)))
         .child(label.into())
 }
 fn caption(label: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(10.))
+        .text_size(px(11.))
         .text_color(rgb(MUTED))
         .child(label.into())
+}
+/// Small-caps section label in the interface face, e.g. DRAFTS or ALTERNATIVES.
+fn label(text: &str) -> Div {
+    div()
+        .font_family(typography::INTERFACE)
+        .text_size(px(10.5))
+        .text_color(rgb(MUTED))
+        .child(text.to_uppercase())
+}
+/// A keyboard hint chip, e.g. ⌘K.
+fn kbd(keys: impl Into<SharedString>) -> Div {
+    div()
+        .font_family(typography::INTERFACE)
+        .text_size(px(10.5))
+        .line_height(relative(1.4))
+        .px(px(6.))
+        .border_1()
+        .border_color(rgb(LINE))
+        .rounded(px(RADIUS * 0.6))
+        .text_color(rgb(MUTED))
+        .child(keys.into())
 }
 
 struct Verso {
@@ -87,7 +122,6 @@ struct Verso {
     palette_scroll: ScrollHandle,
     palette_return_focus: Option<FocusHandle>,
     selected: Range<usize>,
-    scope: String,
     reading: bool,
     context_open: bool,
     stash_open: bool,
@@ -109,6 +143,32 @@ struct Verso {
 }
 
 impl Verso {
+    /// Writing text size after zoom.
+    fn text_size(&self) -> f32 {
+        self.library.writing_font.size() * self.library.text_scale
+    }
+    fn zoom(&mut self, steps: i32, cx: &mut Context<Self>) {
+        let scale = if steps == 0 {
+            1.
+        } else {
+            document::step_scale(self.library.text_scale, steps)
+        };
+        if scale != self.library.text_scale {
+            self.library.text_scale = scale;
+            self.persist();
+        }
+        self.status = format!("Text size {}%", (scale * 100.).round());
+        cx.notify();
+    }
+    fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
+        self.zoom(1, cx);
+    }
+    fn zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
+        self.zoom(-1, cx);
+    }
+    fn reset_zoom(&mut self, _: &ResetZoom, _: &mut Window, cx: &mut Context<Self>) {
+        self.zoom(0, cx);
+    }
     fn toggle_stash(&mut self, _: &ToggleStash, _: &mut Window, cx: &mut Context<Self>) {
         self.stash_open = !self.stash_open;
         cx.notify();
@@ -126,6 +186,7 @@ impl Verso {
     ) {
         self.capture(window, cx);
         self.context_open = true;
+        self.stash_open = false;
         self.drafts_open = false;
         self.lab_open = false;
         cx.defer_in(window, |this, window, cx| {
@@ -137,6 +198,7 @@ impl Verso {
     fn ai_suggestion(&mut self, _: &AiSuggestion, window: &mut Window, cx: &mut Context<Self>) {
         self.capture(window, cx);
         self.context_open = true;
+        self.stash_open = false;
         self.drafts_open = false;
         self.lab_open = false;
         if self.signed_in {
@@ -223,6 +285,62 @@ impl Verso {
             self.editor.update(cx, |input, cx| input.focus(window, cx));
         }
         cx.notify();
+    }
+    /// Apply one take and remove the others, in a single undo step.
+    fn keep_slot(&mut self, id: &str, slot: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(group) = self
+            .library
+            .draft()
+            .alternatives
+            .iter()
+            .find(|a| a.id == id && !a.detached)
+            .cloned()
+        else {
+            return;
+        };
+        if slot != group.active.min(group.choices.len()) {
+            // choose_slot records the undo step; settling below joins it.
+            self.choose_slot(id, slot, window, cx);
+        } else {
+            self.checkpoint();
+        }
+        let draft = self.library.draft_mut();
+        if !draft.settle(id) {
+            return;
+        }
+        let kept = draft
+            .text
+            .get(self.selected.clone())
+            .unwrap_or_default()
+            .to_string();
+        self.context_open = false;
+        self.persist();
+        self.status = format!("Kept “{kept}”. Other takes removed · ⌥⌘Z to undo");
+        cx.notify();
+    }
+    fn keep_alternative(
+        &mut self,
+        _: &KeepAlternative,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.reading && self.editor.read(cx).focus_handle(cx).is_focused(window) {
+            self.capture(window, cx);
+        }
+        let draft = self.library.draft();
+        let Some(group) = draft
+            .alternatives
+            .iter()
+            .find(|a| !a.detached && a.range == self.selected)
+            .or_else(|| draft.alternative_at(self.selected.start))
+            .cloned()
+        else {
+            self.status = "This passage has no other takes to remove.".into();
+            cx.notify();
+            return;
+        };
+        self.selected = group.range.clone();
+        self.keep_slot(&group.id, group.active.min(group.choices.len()), window, cx);
     }
     fn handle_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette_key(event, window, cx) {
@@ -319,6 +437,7 @@ impl Verso {
                 .soft_wrap(true)
                 .context_menu_action("Add alternative", Box::new(OpenAlternative))
                 .context_menu_action("AI suggestion", Box::new(AiSuggestion))
+                .context_menu_action("Keep this wording", Box::new(KeepAlternative))
                 .context_menu_action("Dim / undim", Box::new(DimPassage))
                 .context_menu_action("Move to Overflow", Box::new(MoveToOverflow))
                 .context_menu_action("Remove highlight", Box::new(RemoveHighlight))
@@ -333,14 +452,14 @@ impl Verso {
         let alternative = cx.new(|cx| {
             InputState::new(window, cx)
                 .default_value("")
-                .placeholder("Another way to say it…")
+                .placeholder("Write another phrasing…")
         });
         let instruction =
             cx.new(|cx| InputState::new(window, cx).placeholder("A little warmer, more concise…"));
         let auth_reply =
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste callback URL if needed"));
         let command_query =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search commands…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("What do you want to do?"));
         let mut subscriptions = vec![
             cx.subscribe_in(&command_query, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -427,7 +546,6 @@ impl Verso {
             palette_scroll: ScrollHandle::new(),
             palette_return_focus: None,
             selected: 0..0,
-            scope: "Word".into(),
             reading: false,
             context_open: false,
             stash_open: false,
@@ -482,22 +600,9 @@ impl Verso {
         self.persist();
         cx.notify();
     }
+    /// The passage to work on: the selection, else the passage with alternatives at the
+    /// caret, else the word at the caret.
     fn capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.capture_range(true, window, cx);
-    }
-    fn choose_scope(&mut self, scope: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.scope = scope.into();
-        self.capture_range(false, window, cx);
-        self.context_open = true;
-        window.focus(&self.focus_handle);
-        cx.notify();
-    }
-    fn capture_range(
-        &mut self,
-        prefer_existing: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         let range = self.editor.update(cx, |input, cx| {
             input
                 .selected_text_range(false, window, cx)
@@ -506,7 +611,7 @@ impl Verso {
         });
         let text = &self.library.draft().text;
         let bytes = byte_from_utf16(text, range.start)..byte_from_utf16(text, range.end);
-        self.selected = if prefer_existing && bytes.is_empty() {
+        self.selected = if bytes.is_empty() {
             self.library
                 .draft()
                 .alternative_at(bytes.start)
@@ -514,7 +619,7 @@ impl Verso {
         } else {
             None
         }
-        .unwrap_or_else(|| scoped_range(text, bytes, &self.scope));
+        .unwrap_or_else(|| passage_range(text, bytes));
     }
     fn send(&mut self, value: Value) {
         match self.agent.as_mut().ok_or("The writing partner is unavailable. Restart Verso after installing Node.js 24+ and running npm install.".to_string()).and_then(|a| a.send(value)) {
@@ -798,8 +903,8 @@ impl Verso {
             .overflow_x_hidden()
             .overflow_y_scroll()
             .font_family(self.library.writing_font.family())
-            .text_size(px(16.))
-            .line_height(relative(1.85))
+            .text_size(px(self.text_size()))
+            .line_height(relative(self.library.writing_font.leading()))
             .child(
                 div()
                     .w_full()
@@ -841,8 +946,12 @@ fn main() {
         theme.colors.background = rgb(PAPER).into();
         theme.colors.foreground = rgb(INK).into();
         theme.colors.muted_foreground = rgb(MUTED).into();
-        theme.colors.caret = rgb(GREEN).into();
-        theme.colors.selection = rgba(0x8b7cba45).into();
+        theme.colors.caret = rgb(INK).into();
+        theme.colors.selection = rgba(0x24201a24).into();
+        theme.colors.border = rgb(LINE).into();
+        theme.colors.input = rgb(RULE).into();
+        theme.colors.ring = rgb(SIGNAL).into();
+        theme.font_family = typography::INTERFACE.into();
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("cmd-s", Save, None),
@@ -853,6 +962,10 @@ fn main() {
             KeyBinding::new("cmd-o", ImportFile, None),
             KeyBinding::new("cmd-k", WritingActions, None),
             KeyBinding::new("cmd-shift-s", SaveAs, None),
+            KeyBinding::new("cmd-=", ZoomIn, None),
+            KeyBinding::new("cmd-+", ZoomIn, None),
+            KeyBinding::new("cmd--", ZoomOut, None),
+            KeyBinding::new("cmd-0", ResetZoom, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_window_closed(|cx| {
@@ -900,11 +1013,17 @@ fn main() {
                     MenuItem::Submenu(Menu {
                         name: "Font".into(),
                         items: vec![
+                            MenuItem::action("Newsreader", UseNewsreader),
                             MenuItem::action("Geist Sans", UseGeistSans),
                             MenuItem::action("Geist Serif", UseGeistSerif),
                             MenuItem::action("Menlo", UseMenlo),
                         ],
                     }),
+                    MenuItem::separator(),
+                    MenuItem::action("Zoom In", ZoomIn),
+                    MenuItem::action("Zoom Out", ZoomOut),
+                    MenuItem::action("Actual Size", ResetZoom),
+                    MenuItem::separator(),
                     MenuItem::action("Open / Close Lab", ToggleLab),
                     MenuItem::action("Open / Close Overflow", ToggleStash),
                     MenuItem::action("Open / Close Drafts", ToggleDrafts),
@@ -918,10 +1037,11 @@ fn main() {
                     size(px(1280.), px(860.)),
                     cx,
                 ))),
-                window_min_size: Some(size(px(1040.), px(640.))),
+                window_min_size: Some(size(px(1100.), px(640.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Verso".into()),
-                    ..Default::default()
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(16.), px(14.))),
                 }),
                 ..Default::default()
             },

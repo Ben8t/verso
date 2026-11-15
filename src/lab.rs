@@ -306,7 +306,7 @@ impl Verso {
                     (
                         pair[0]..pair[1],
                         HighlightStyle {
-                            color: dim.then(|| rgb(0xb8b6bd).into()),
+                            color: dim.then(|| rgb(0xbdb8af).into()),
                             background_color: marked.then(|| rgba(0xf2dd9580).into()),
                             underline: marked.then(|| UnderlineStyle {
                                 thickness: px(1.),
@@ -325,15 +325,15 @@ impl Verso {
         let draft = self.library.draft();
         let pending_task = self.pending.as_ref().and_then(|p| p.task.as_deref());
         div().id("lab-menu").absolute().bottom_4().left(relative(0.5)).ml(px(-340.)).w(px(680.)).max_h(px(600.))
-            .occlude().bg(rgb(PAPER)).border_1().border_color(rgb(LINE)).rounded_lg().shadow_lg()
+            .occlude().bg(rgb(PAPER)).border_1().border_color(rgb(RULE)).rounded(px(RADIUS + 6.)).shadow_lg()
             .p_3().flex().flex_col().gap_2().text_size(px(13.))
             .child(div().id("lab-content").min_h_0().overflow_y_scroll().flex().flex_col().gap_1()
                 .children(CHECKS.into_iter().enumerate().map(|(index, (task, label))| {
                     let cached = task != "fix" && draft.has_lab_check(task);
                     let active = cached && draft.lab_check_visible(task);
-                    div().id(task).px_2().py_2().rounded_md().cursor_pointer().hover(|s| s.bg(rgb(LINE))).flex().items_center().gap_2()
+                    div().id(task).px_2().py_2().rounded_md().cursor_pointer().hover(|s| s.bg(rgb(TINT))).flex().items_center().gap_2()
                         .child(div().flex_1().child(if pending_task == Some(task) { format!("{label}  ◌") } else { label.into() }))
-                        .when(cached, |this| this.child(div().text_color(rgb(if active { GREEN } else { MUTED })).text_size(px(12.)).child(if active { "✓" } else { "○" }))
+                        .when(cached, |this| this.child(div().text_color(rgb(if active { INK } else { MUTED })).text_size(px(12.)).child(if active { "✓" } else { "○" }))
                             .child(pill(("remove-check", index), "×").px_1().py_0().text_color(rgb(MUTED))
                                 .on_click(cx.listener(move |s, _, _, cx| { cx.stop_propagation(); s.remove_lab_check(task, cx); }))))
                         .on_click(cx.listener(move |s, _, _, cx| s.run_lab(task, None, cx)))
@@ -343,7 +343,7 @@ impl Verso {
                         .child(caption(proposal.summary))
                         .child(div().id("correction-preview").max_h(px(120.)).overflow_y_scroll().text_size(px(11.)).line_height(relative(1.65)).child(proposal.text))
                         .child(div().flex().gap_3()
-                            .child(pill("apply-correction", "Apply corrections").px_0().text_color(rgb(GREEN)).on_click(cx.listener(|s, _, w, cx| s.apply_lab_correction(w, cx))))
+                            .child(pill("apply-correction", "Apply corrections").px_0().text_color(rgb(INK)).on_click(cx.listener(|s, _, w, cx| s.apply_lab_correction(w, cx))))
                             .child(pill("discard-correction", "discard").text_color(rgb(MUTED)).on_click(cx.listener(|s, _, _, cx| { s.library.draft_mut().lab_proposal = None; s.persist(); cx.notify(); })))))
                 })
                 .when(!draft.lab_marks.is_empty() || !draft.lab_checked.is_empty(), |this| this.child(div().flex().justify_end().pt_2()
@@ -355,8 +355,8 @@ impl Verso {
                     let active = draft.lab_active == reduction;
                     let loading = pending_task == Some("trim") && self.pending.as_ref().and_then(|p| p.reduction) == Some(reduction);
                     div().id(("trim", reduction as usize)).flex_1().py_2().border_1().rounded_md().text_center().cursor_pointer()
-                        .border_color(rgb(if active { GREEN } else { LINE })).text_color(rgb(if active { GREEN } else { INK }))
-                        .hover(|s| s.bg(rgb(LINE))).text_size(px(11.)).child(label)
+                        .border_color(rgb(if active { INK } else { LINE })).text_color(rgb(if active { INK } else { MUTED }))
+                        .hover(|s| s.bg(rgb(TINT))).text_size(px(11.)).child(label)
                         .when(reduction > 0, |this| this.child(div().mt_1().text_size(px(10.)).text_color(rgb(MUTED)).child(
                             if loading { "◌".to_string() } else if ready { format!("~{reduction}% · saved") } else { format!("~{reduction}%") })))
                         .on_click(cx.listener(move |s, _, w, cx| s.choose_trim(reduction, w, cx)))

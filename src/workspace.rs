@@ -1,5 +1,11 @@
 use crate::*;
 
+/// Width of the alternatives and Overflow panels, and of each paper margin.
+const SIDE_PANEL: f32 = 300.;
+const DRAFTS_PANEL: f32 = 248.;
+/// Text column: about 58 characters of Newsreader at 19px.
+const MEASURE: f32 = 600.;
+
 impl Verso {
     fn context_panel(&self, cx: &Context<Self>) -> impl IntoElement {
         let draft = self.library.draft();
@@ -22,64 +28,328 @@ impl Verso {
             .get(self.selected.clone())
             .unwrap_or("")
             .to_string();
-        div().absolute().top_0().bottom_0().left_0().w(px(222.)).bg(rgb(PANEL)).border_r_1().border_color(rgb(LINE)).px_4().pt_12().pb_4().flex().flex_col().gap_4()
-            .child(div().flex().items_center().justify_between()
-                .child(div().flex().gap_2().children(["Word","Sentence","Paragraph"].into_iter().map(|scope|{
-                    let style=if self.scope == scope {GREEN} else {MUTED};
-                    div().id(scope).cursor_pointer().text_size(px(12.)).font_family("Georgia").italic().text_color(rgb(style)).child(scope).on_click(cx.listener(move|s,_,w,cx|s.choose_scope(scope,w,cx)))
-                })))
-                .child(pill("close-context","×").px_1().text_color(rgb(MUTED)).on_click(cx.listener(|s,_,_,cx|{s.context_open=false;cx.notify();}))))
-            .child(div().id("context-scroll").font_family(self.library.writing_font.family()).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2()
-                .when(group.is_none(),|this|this.child(div().max_h(px(150.)).overflow_hidden().text_color(rgb(MUTED)).text_size(px(12.)).line_height(relative(1.6)).child(selected)))
-                .children(options.into_iter().enumerate().map(|(slot,text)|{
-                    let id=group_id.clone().unwrap_or_default();
-                    div().id(("context-choice",slot)).flex().gap_2().py_1().cursor_pointer().text_size(px(12.)).line_height(relative(1.65)).text_color(rgb(if slot == active {INK} else {MUTED})).hover(|s|s.text_color(rgb(INK)))
-                        .child(div().text_color(rgb(if slot == active {GREEN} else {MUTED})).child(if slot == active {"•"} else {"◦"}))
-                        .child(div().flex_1().child(text))
-                        .on_click(cx.listener(move|s,_,w,cx|s.choose_slot(&id,slot,w,cx)))
-                }))
-                .child(div().mt_3().border_b_1().border_color(rgb(LINE)).child(Input::new(&self.alternative).appearance(false).p_0().text_size(px(12.))))
-                .child(div().flex().gap_2().child(pill("keep","+ add").px_0().text_color(rgb(MUTED)).on_click(cx.listener(|s,_,w,cx|s.add_alternative(w,cx))))
-                    .child(pill("dim","dim").text_color(rgb(MUTED)).on_click(cx.listener(|s,_,w,cx|s.dim_selection(w,cx))))
-                    .child(pill("stash","stash").text_color(rgb(MUTED)).on_click(cx.listener(|s,_,w,cx|s.stash_selection(w,cx))))))
-            .child(div().border_t_1().border_color(rgb(LINE)).pt_3().flex().flex_col().gap_2()
-                .child(Input::new(&self.instruction).appearance(false).p_0().text_size(px(10.)))
-                .child(pill("suggest",if self.pending.is_some(){"◌ thinking…"}else{"✦ suggest alternatives"}).px_0().text_size(px(11.)).text_color(rgb(GREEN)).on_click(cx.listener(|s,_,w,cx|s.explore(&Explore,w,cx))))
-                .when(!self.signed_in,|this|this.child(pill("signin",if self.signing_in{"finish in browser…"}else{"sign in with ChatGPT ↗"}).px_0().text_size(px(10.)).text_color(rgb(MUTED)).on_click(cx.listener(|s,_,_,cx|{if !s.signing_in{s.signing_in=true;s.send(json!({"id":"login","method":"login"}));cx.notify();}}))))
-                .when(self.signed_in,|this|this.child(pill("signout","ChatGPT connected · sign out").px_0().text_size(px(9.)).text_color(rgb(MUTED)).on_click(cx.listener(|s,_,_,cx|{s.send(json!({"id":"logout","method":"logout"}));cx.notify();}))))
-                .when(self.pending.is_some()||self.signing_in,|this|this.child(pill("cancel","cancel").px_0().text_size(px(10.)).text_color(rgb(MUTED)).on_click(cx.listener(|s,_,_,cx|{s.send(json!({"id":"cancel","method":"cancel"}));cx.notify();}))))
-                .when(self.auth_prompt.is_some(),|this|this.child(Input::new(&self.auth_reply).text_size(px(11.))).child(pill("auth-reply","continue sign-in").text_size(px(10.)).on_click(cx.listener(|s,_,_,cx|{if let Some(prompt)=s.auth_prompt.take(){s.send(json!({"id":"reply","method":"auth_reply","promptId":prompt,"value":s.auth_reply.read(cx).value().to_string()}));}cx.notify();})))))
-            .child(caption("← → cycle · ⌥ arrows move"))
-            .child(caption("return adds · esc closes"))
+        let reading = self.library.writing_font.family();
+        div()
+            .id("alternatives-panel")
+            .occlude()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(SIDE_PANEL))
+            .bg(rgb(PANEL))
+            .border_l_1()
+            .border_color(rgb(LINE))
+            .pt(px(18.))
+            .pb(px(18.))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .px(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(label("Alternatives"))
+                    .child(
+                        div()
+                            .id("close-context")
+                            .cursor_pointer()
+                            .child(kbd("esc"))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.context_open = false;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                // The passage the alternatives replace, so the target is never a guess.
+                div()
+                    .mx(px(18.))
+                    .pl(px(12.))
+                    .py(px(2.))
+                    .border_l_2()
+                    .border_color(rgb(SIGNAL))
+                    .max_h(px(160.))
+                    .overflow_hidden()
+                    .font_family(reading)
+                    .text_size(px(15.))
+                    .line_height(relative(1.42))
+                    .text_color(rgb(if group.is_some() { MUTED } else { INK }))
+                    .child(if selected.trim().is_empty() {
+                        "Place the caret in a word or select a passage.".to_string()
+                    } else {
+                        selected
+                    }),
+            )
+            .child(
+                div()
+                    .id("context-scroll")
+                    .px(px(10.))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(options.into_iter().enumerate().map(|(slot, text)| {
+                        let id = group_id.clone().unwrap_or_default();
+                        let on = slot == active;
+                        let keep_id = id.clone();
+                        div()
+                            .id(("context-choice", slot))
+                            .flex()
+                            .gap(px(10.))
+                            .p(px(10.))
+                            .rounded(px(RADIUS))
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(if on { rgb(LINE).into() } else { transparent_black() })
+                            .when(on, |this| this.bg(rgb(PAPER)))
+                            .when(!on, |this| this.hover(|s| s.bg(rgb(TINT))))
+                            .child(
+                                div()
+                                    .mt(px(8.))
+                                    .size(px(7.))
+                                    .flex_shrink_0()
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(rgb(SIGNAL))
+                                    .when(on, |this| this.bg(rgb(SIGNAL))),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .font_family(reading)
+                                            .text_size(px(15.))
+                                            .line_height(relative(1.42))
+                                            .child(text),
+                                    )
+                                    .when(on, |this| {
+                                        // The current take: its label and the button that settles it.
+                                        this.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(label("Current"))
+                                                .child(
+                                                    div()
+                                                        .id(("keep-choice", slot))
+                                                        .px(px(7.))
+                                                        .rounded(px(RADIUS * 0.6))
+                                                        .border_1()
+                                                        .border_color(rgb(RULE))
+                                                        .text_size(px(10.5))
+                                                        .line_height(relative(1.6))
+                                                        .cursor_pointer()
+                                                        .hover(|s| {
+                                                            s.bg(rgb(INK))
+                                                                .text_color(rgb(PAPER))
+                                                                .border_color(rgb(INK))
+                                                        })
+                                                        .child("Keep")
+                                                        .on_click(cx.listener(move |s, _, w, cx| {
+                                                            cx.stop_propagation();
+                                                            s.keep_slot(&keep_id, slot, w, cx);
+                                                        })),
+                                                ),
+                                        )
+                                    }),
+                            )
+                            .on_click(cx.listener(move |s, _, w, cx| s.choose_slot(&id, slot, w, cx)))
+                    }))
+                    .child(
+                        div()
+                            .mx(px(8.))
+                            .mt_3()
+                            .pb(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .border_b_1()
+                            .border_color(rgb(RULE))
+                            .child(
+                                div().flex_1().child(
+                                    Input::new(&self.alternative)
+                                        .appearance(false)
+                                        .p_0()
+                                        .font_family(reading)
+                                        .italic()
+                                        .text_size(px(15.)),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .id("keep")
+                                    .cursor_pointer()
+                                    .child(kbd("↩"))
+                                    .on_click(cx.listener(|s, _, w, cx| s.add_alternative(w, cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .flex()
+                            .text_color(rgb(MUTED))
+                            .child(pill("dim", "Dim").on_click(cx.listener(|s, _, w, cx| s.dim_selection(w, cx))))
+                            .child(
+                                pill("stash", "Stash")
+                                    .on_click(cx.listener(|s, _, w, cx| s.stash_selection(w, cx))),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .px(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .pb(px(6.))
+                            .border_b_1()
+                            .border_color(rgb(LINE))
+                            .child(
+                                Input::new(&self.instruction)
+                                    .appearance(false)
+                                    .p_0()
+                                    .text_size(px(11.)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("suggest")
+                            .px(px(12.))
+                            .py(px(9.))
+                            .rounded(px(RADIUS))
+                            .bg(rgb(INK))
+                            .text_color(rgb(PAPER))
+                            .text_size(px(12.))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(if self.pending.is_some() {
+                                "◌ Thinking…"
+                            } else {
+                                "✦ Suggest phrasings"
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .px(px(6.))
+                                    .border_1()
+                                    .border_color(rgba(0xf5f3ef59))
+                                    .rounded(px(RADIUS * 0.6))
+                                    .child("⌘↩"),
+                            )
+                            .on_click(cx.listener(|s, _, w, cx| s.explore(&Explore, w, cx))),
+                    )
+                    .when(!self.signed_in, |this| {
+                        this.child(
+                            pill(
+                                "signin",
+                                if self.signing_in {
+                                    "Finish in browser…"
+                                } else {
+                                    "Sign in with ChatGPT ↗"
+                                },
+                            )
+                            .px_0()
+                            .py_1()
+                            .text_size(px(10.5))
+                            .text_color(rgb(MUTED))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                if !s.signing_in {
+                                    s.signing_in = true;
+                                    s.send(json!({"id":"login","method":"login"}));
+                                    cx.notify();
+                                }
+                            })),
+                        )
+                    })
+                    .when(self.signed_in, |this| {
+                        this.child(
+                            pill("signout", "ChatGPT connected · sign out")
+                                .px_0()
+                                .py_1()
+                                .text_size(px(10.))
+                                .text_color(rgb(MUTED))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.send(json!({"id":"logout","method":"logout"}));
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(self.pending.is_some() || self.signing_in, |this| {
+                        this.child(
+                            pill("cancel", "Cancel")
+                                .px_0()
+                                .py_1()
+                                .text_size(px(10.5))
+                                .text_color(rgb(MUTED))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    s.send(json!({"id":"cancel","method":"cancel"}));
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(self.auth_prompt.is_some(), |this| {
+                        this.child(Input::new(&self.auth_reply).text_size(px(11.))).child(
+                            pill("auth-reply", "Continue sign-in")
+                                .text_size(px(10.5))
+                                .on_click(cx.listener(|s, _, _, cx| {
+                                    if let Some(prompt) = s.auth_prompt.take() {
+                                        s.send(json!({"id":"reply","method":"auth_reply","promptId":prompt,"value":s.auth_reply.read(cx).value().to_string()}));
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
     }
 
     fn drafts_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        let reading = self.library.writing_font.family();
         div()
+            .id("drafts-panel")
+            .occlude()
             .absolute()
             .top_0()
             .bottom_0()
             .left_0()
-            .w(px(222.))
+            .w(px(DRAFTS_PANEL))
             .bg(rgb(PANEL))
             .border_r_1()
             .border_color(rgb(LINE))
-            .px_4()
-            .pt_10()
-            .pb_4()
+            .pt(px(18.))
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_2()
             .child(
                 div()
+                    .px(px(18.))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(caption("Drafts"))
+                    .child(label("Drafts"))
                     .child(
-                        pill("close-drafts", "×").on_click(cx.listener(|s, _, _, cx| {
-                            s.drafts_open = false;
-                            cx.notify();
-                        })),
+                        div()
+                            .id("close-drafts")
+                            .cursor_pointer()
+                            .child(kbd("esc"))
+                            .on_click(cx.listener(|s, _, _, cx| {
+                                s.drafts_open = false;
+                                cx.notify();
+                            })),
                     ),
             )
             .child(
@@ -88,76 +358,131 @@ impl Verso {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(self.library.drafts.iter().cloned().enumerate().map(
-                        |(index, draft)| {
-                            div()
-                                .id(("draft", index))
-                                .py_3()
-                                .cursor_pointer()
-                                .text_size(px(12.))
-                                .text_color(rgb(if index == self.library.active {
-                                    INK
-                                } else {
-                                    MUTED
-                                }))
-                                .hover(|s| s.text_color(rgb(INK)))
-                                .child(draft.title)
-                                .on_click(cx.listener(move |s, _, w, cx| {
-                                    s.library.active = index;
-                                    s.drafts_open = false;
-                                    s.context_open = false;
-                                    s.sync_editor(w, cx);
-                                }))
-                        },
-                    )),
+                    .px(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(
+                        self.library
+                            .drafts
+                            .iter()
+                            .enumerate()
+                            .map(|(index, draft)| {
+                                let on = index == self.library.active;
+                                let words = draft.text.split_whitespace().count();
+                                let meta = match &draft.source_file {
+                                    Some(file) => format!("{} · {words} words", file.name()),
+                                    None => format!("{words} words"),
+                                };
+                                div()
+                                    .id(("draft", index))
+                                    .relative()
+                                    .px(px(12.))
+                                    .py(px(9.))
+                                    .rounded(px(RADIUS))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .when(on, |this| {
+                                        this.bg(rgb(PAPER)).child(
+                                            div()
+                                                .absolute()
+                                                .left_0()
+                                                .top(px(10.))
+                                                .bottom(px(10.))
+                                                .w(px(2.))
+                                                .rounded(px(2.))
+                                                .bg(rgb(INK)),
+                                        )
+                                    })
+                                    .when(!on, |this| this.hover(|s| s.bg(rgb(TINT))))
+                                    .child(
+                                        div()
+                                            .font_family(reading)
+                                            .text_size(px(15.))
+                                            .line_height(relative(1.3))
+                                            .child(if draft.title.trim().is_empty() {
+                                                "Untitled".to_string()
+                                            } else {
+                                                draft.title.clone()
+                                            }),
+                                    )
+                                    .child(
+                                        caption(meta)
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .text_ellipsis(),
+                                    )
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        s.library.active = index;
+                                        s.drafts_open = false;
+                                        s.context_open = false;
+                                        s.sync_editor(w, cx);
+                                    }))
+                            }),
+                    ),
             )
             .child(
-                pill("new", "+ new draft")
-                    .px_0()
-                    .text_color(rgb(GREEN))
-                    .on_click(cx.listener(|s, _, w, cx| s.new_draft(&NewDraft, w, cx))),
-            )
-            .child(
-                pill("open", "open text or Markdown…")
-                    .px_0()
-                    .text_size(px(10.))
-                    .text_color(rgb(MUTED))
-                    .on_click(cx.listener(|s, _, w, cx| s.import_file(&ImportFile, w, cx))),
+                div()
+                    .px(px(10.))
+                    .py(px(10.))
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        pill("new", "New draft")
+                            .px(px(8.))
+                            .flex()
+                            .justify_between()
+                            .child(kbd("⌘N"))
+                            .on_click(cx.listener(|s, _, w, cx| s.new_draft(&NewDraft, w, cx))),
+                    )
+                    .child(
+                        pill("open", "Open file…")
+                            .px(px(8.))
+                            .flex()
+                            .justify_between()
+                            .text_color(rgb(MUTED))
+                            .child(kbd("⌘O"))
+                            .on_click(cx.listener(|s, _, w, cx| s.import_file(&ImportFile, w, cx))),
+                    ),
             )
     }
 
     fn stash_panel(&self, cx: &Context<Self>) -> impl IntoElement {
+        let reading = self.library.writing_font.family();
+        let draft = self.library.draft();
+        let detached = draft.alternatives.iter().any(|a| a.detached);
         div()
+            .id("overflow-panel")
+            .occlude()
             .absolute()
             .top_0()
             .bottom_0()
             .right_0()
-            .w(px(222.))
+            .w(px(SIDE_PANEL))
             .bg(rgb(PANEL))
             .border_l_1()
             .border_color(rgb(LINE))
-            .px_4()
-            .pt_12()
-            .pb_4()
+            .pt(px(18.))
+            .pb(px(18.))
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .child(
                 div()
+                    .px(px(18.))
                     .flex()
                     .items_center()
                     .justify_between()
+                    .child(label("Overflow"))
                     .child(
                         div()
-                            .font_family("Georgia")
-                            .italic()
-                            .text_color(rgb(GREEN))
-                            .text_size(px(16.))
-                            .child("Overflow"),
-                    )
-                    .child(
-                        pill("close-stash", "×")
-                            .text_color(rgb(MUTED))
+                            .id("close-stash")
+                            .cursor_pointer()
+                            .child(kbd("esc"))
                             .on_click(cx.listener(|s, _, _, cx| {
                                 s.stash_open = false;
                                 cx.notify();
@@ -167,54 +492,67 @@ impl Verso {
             .child(
                 div()
                     .id("overflow-scroll")
+                    .px(px(18.))
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap_6()
-                    .when(
-                        self.library.draft().stash.is_empty()
-                            && !self.library.draft().alternatives.iter().any(|a| a.detached),
-                        |this| this.child(caption("A place for the bits you may need later.")),
-                    )
-                    .children(self.library.draft().stash.iter().cloned().enumerate().map(
-                        |(index, text)| {
+                    .gap_5()
+                    .font_family(reading)
+                    .when(draft.stash.is_empty() && !detached, |this| {
+                        this.child(
                             div()
-                                .text_size(px(12.))
-                                .line_height(relative(1.75))
-                                .child(text.clone())
-                                .child(
-                                    pill(("restore", index), "↑ return to draft")
-                                        .px_0()
-                                        .mt_2()
-                                        .text_size(px(9.))
-                                        .text_color(rgb(MUTED))
-                                        .on_click(cx.listener(move |s, _, w, cx| {
-                                            s.checkpoint();
-                                            let draft = s.library.draft_mut();
-                                            let suffix = if draft.text.is_empty() {
-                                                text.clone()
-                                            } else {
-                                                format!("\n\n{text}")
-                                            };
-                                            draft.replace(
-                                                draft.text.len()..draft.text.len(),
-                                                &suffix,
-                                            );
-                                            draft.stash.remove(index);
-                                            s.sync_editor(w, cx);
-                                        })),
-                                )
-                        },
-                    ))
-                    .when(
-                        self.library.draft().alternatives.iter().any(|a| a.detached),
-                        |this| this.child(caption("Saved alternatives · passage removed")),
-                    )
+                                .italic()
+                                .text_size(px(15.))
+                                .text_color(rgb(MUTED))
+                                .child("A place for the bits you may need later."),
+                        )
+                    })
                     .children(
-                        self.library
-                            .draft()
+                        draft
+                            .stash
+                            .iter()
+                            .cloned()
+                            .enumerate()
+                            .map(|(index, text)| {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .text_size(px(15.))
+                                    .line_height(relative(1.5))
+                                    .child(text.clone())
+                                    .child(
+                                        pill(("restore", index), "↑ Return to draft")
+                                            .px_0()
+                                            .py_0()
+                                            .font_family(typography::INTERFACE)
+                                            .text_size(px(10.5))
+                                            .text_color(rgb(MUTED))
+                                            .on_click(cx.listener(move |s, _, w, cx| {
+                                                s.checkpoint();
+                                                let draft = s.library.draft_mut();
+                                                let suffix = if draft.text.is_empty() {
+                                                    text.clone()
+                                                } else {
+                                                    format!("\n\n{text}")
+                                                };
+                                                draft.replace(
+                                                    draft.text.len()..draft.text.len(),
+                                                    &suffix,
+                                                );
+                                                draft.stash.remove(index);
+                                                s.sync_editor(w, cx);
+                                            })),
+                                    )
+                            }),
+                    )
+                    .when(detached, |this| {
+                        this.child(label("Saved alternatives · passage removed"))
+                    })
+                    .children(
+                        draft
                             .alternatives
                             .iter()
                             .filter(|a| a.detached)
@@ -225,17 +563,21 @@ impl Verso {
                                     .enumerate()
                                     .map(move |(index, text)| {
                                         div()
-                                            .text_size(px(12.))
-                                            .line_height(relative(1.7))
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .text_size(px(15.))
+                                            .line_height(relative(1.5))
                                             .child(text.clone())
                                             .child(
                                                 pill(
                                                     ("copy-saved", group_index * 1000 + index),
-                                                    "copy",
+                                                    "Copy",
                                                 )
                                                 .px_0()
-                                                .mt_1()
-                                                .text_size(px(9.))
+                                                .py_0()
+                                                .font_family(typography::INTERFACE)
+                                                .text_size(px(10.5))
                                                 .text_color(rgb(MUTED))
                                                 .on_click(cx.listener(move |s, _, _, cx| {
                                                     cx.write_to_clipboard(
@@ -251,6 +593,199 @@ impl Verso {
                     ),
             )
     }
+
+    fn top_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let draft = self.library.draft();
+        let words = draft.text.split_whitespace().count();
+        let (name, extension, state) = match &draft.source_file {
+            Some(source) => {
+                let name = source.name();
+                let (stem, ext) = match name.rfind('.') {
+                    Some(dot) if dot > 0 => (name[..dot].to_string(), name[dot..].to_string()),
+                    _ => (name.clone(), String::new()),
+                };
+                (
+                    stem,
+                    ext,
+                    if source.is_dirty(draft) {
+                        "unsaved"
+                    } else {
+                        "saved"
+                    },
+                )
+            }
+            None => (
+                if draft.title.trim().is_empty() {
+                    "Untitled".to_string()
+                } else {
+                    draft.title.clone()
+                },
+                String::new(),
+                "on this Mac",
+            ),
+        };
+        div()
+            .h(px(40.))
+            .flex_shrink_0()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_end()
+            .px(px(16.))
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(120.))
+                    .right(px(120.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("drafts")
+                            .px_2()
+                            .py_1()
+                            .rounded(px(RADIUS * 0.6))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(TINT)))
+                            .flex()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_size(px(12.))
+                            .child(name)
+                            .child(div().text_color(rgb(MUTED)).child(extension))
+                            .on_click(
+                                cx.listener(|s, _, w, cx| s.toggle_drafts(&ToggleDrafts, w, cx)),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(rgb(MUTED))
+                    .child(format!("{} words · {state}", group_thousands(words))),
+            )
+    }
+
+    fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
+        let draft = self.library.draft();
+        let has_overflow = !draft.stash.is_empty() || draft.alternatives.iter().any(|a| a.detached);
+        let message = if self.status == "All changes saved on this Mac" {
+            String::new()
+        } else {
+            self.status.clone()
+        };
+        div()
+            .h(px(34.))
+            .relative()
+            .flex_shrink_0()
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .text_size(px(11.5))
+            .text_color(rgb(MUTED))
+            .child(
+                div()
+                    .id("commands")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .py_1()
+                    .rounded(px(RADIUS * 0.6))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(INK)))
+                    .child(kbd("⌘K"))
+                    .child("Commands")
+                    .on_click(cx.listener(|s, _, w, cx| s.writing_actions(&WritingActions, w, cx))),
+            )
+            .child(
+                div().absolute().left(relative(0.5)).ml(px(-22.)).child(
+                    div()
+                        .id("lab")
+                        .w(px(44.))
+                        .flex()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if self.lab_open { rgb(INK) } else { rgb(RULE) })
+                        .text_color(rgb(if self.lab_open { INK } else { MUTED }))
+                        .text_size(px(10.))
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(rgb(INK)))
+                        .child("LAB")
+                        .on_click(cx.listener(|s, _, w, cx| s.toggle_lab(&ToggleLab, w, cx))),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .max_w(px(360.))
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .mr_2()
+                            .text_color(rgb(if self.save_error || self.load_error {
+                                ERROR
+                            } else {
+                                INK
+                            }))
+                            .child(message),
+                    )
+                    .when(has_overflow || self.stash_open, |this| {
+                        this.child(
+                            pill("overflow", "Overflow")
+                                .py_1()
+                                .px_2()
+                                .text_size(px(11.5))
+                                .text_color(rgb(if self.stash_open { INK } else { MUTED }))
+                                .on_click(
+                                    cx.listener(|s, _, w, cx| s.toggle_stash(&ToggleStash, w, cx)),
+                                ),
+                        )
+                    })
+                    .child(
+                        pill("read", if self.reading { "Edit" } else { "Read" })
+                            .py_1()
+                            .px_2()
+                            .text_size(px(11.5))
+                            .on_click(
+                                cx.listener(|s, _, w, cx| s.toggle_reading(&ToggleReading, w, cx)),
+                            ),
+                    )
+                    .child(
+                        pill("copy", "Copy ↗")
+                            .py_1()
+                            .px_2()
+                            .text_size(px(11.5))
+                            .on_click(cx.listener(|s, _, _, cx| s.export(cx))),
+                    ),
+            )
+    }
+}
+
+/// 1149 → "1,149".
+fn group_thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 impl Render for Verso {
@@ -258,12 +793,10 @@ impl Render for Verso {
         if self.markdown.source != self.library.draft().text {
             self.markdown = markdown_support::MarkdownDocument::parse(&self.library.draft().text);
         }
-        let draft = self.library.draft();
         let highlights = self.text_highlights();
         self.editor
             .update(cx, |input, cx| input.set_text_highlights(highlights, cx));
-        let words = draft.text.split_whitespace().count();
-        let characters = draft.text.chars().count();
+        let font = self.library.writing_font;
         div()
             .relative()
             .track_focus(&self.focus_handle)
@@ -272,7 +805,7 @@ impl Render for Verso {
             .flex_col()
             .bg(rgb(PAPER))
             .text_color(rgb(INK))
-            .font_family("Menlo")
+            .font_family(typography::INTERFACE)
             .on_action(cx.listener(Self::save))
             .on_action(cx.listener(Self::save_file_as))
             .on_action(cx.listener(Self::new_draft))
@@ -290,173 +823,89 @@ impl Render for Verso {
             .on_action(cx.listener(Self::move_to_overflow))
             .on_action(cx.listener(Self::writing_actions))
             .on_action(cx.listener(Self::toggle_lab))
+            .on_action(cx.listener(Self::use_newsreader))
             .on_action(cx.listener(Self::use_geist_sans))
             .on_action(cx.listener(Self::use_geist_serif))
             .on_action(cx.listener(Self::use_menlo))
-            .child(
-                div()
-                    .h(px(42.))
-                    .flex_shrink_0()
-                    .px_5()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().w(px(430.)).overflow_hidden().child(caption(
-                        if let Some(source) = &draft.source_file {
-                            format!(
-                                "{}{} · {words} words",
-                                source.name(),
-                                if source.is_dirty(draft) { " •" } else { "" }
-                            )
-                        } else {
-                            format!("{words} words  {characters} chars")
-                        },
-                    )))
-                    .child(
-                        pill("drafts", "···")
-                            .py_0()
-                            .text_size(px(22.))
-                            .text_color(rgb(MUTED))
-                            .on_click(
-                                cx.listener(|s, _, w, cx| s.toggle_drafts(&ToggleDrafts, w, cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                pill("read", if self.reading { "edit" } else { "read" })
-                                    .text_size(px(10.))
-                                    .text_color(rgb(MUTED))
-                                    .on_click(cx.listener(|s, _, w, cx| {
-                                        s.toggle_reading(&ToggleReading, w, cx)
-                                    })),
-                            )
-                            .child(
-                                pill("overflow", "overflow")
-                                    .text_size(px(10.))
-                                    .text_color(rgb(if self.stash_open { GREEN } else { MUTED }))
-                                    .on_click(cx.listener(|s, _, w, cx| {
-                                        s.toggle_stash(&ToggleStash, w, cx)
-                                    })),
-                            ),
-                    ),
-            )
+            .on_action(cx.listener(Self::keep_alternative))
+            .on_action(cx.listener(Self::zoom_in))
+            .on_action(cx.listener(Self::zoom_out))
+            .on_action(cx.listener(Self::reset_zoom))
+            .child(self.top_bar(cx))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .child(
-                        div().size_full().px(px(252.)).pt(px(62.)).pb_4().child(
-                            div()
-                                .w_full()
-                                .max_w(px(740.))
-                                .font_family(self.library.writing_font.family())
-                                .mx_auto()
-                                .h_full()
-                                .flex()
-                                .flex_col()
-                                .child(if self.reading && self.markdown_enabled() {
-                                    self.markdown_title().into_any_element()
-                                } else {
-                                    Input::new(&self.title)
-                                        .appearance(false)
-                                        .p_0()
-                                        .mb_8()
-                                        .font_family(self.library.writing_font.family())
-                                        .text_size(px(if self.reading { 26. } else { 16. }))
-                                        .font_weight(FontWeight::BOLD)
-                                        .into_any_element()
-                                })
-                                .child(
-                                    div()
-                                        .relative()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .on_mouse_up(
-                                            MouseButton::Left,
-                                            cx.listener(Self::editor_mouse_up),
-                                        )
-                                        .when(self.reading, |this| {
-                                            this.child(self.reading_view(cx))
-                                        })
-                                        .when(!self.reading, |this| {
-                                            this.child(
-                                                Input::new(&self.editor)
-                                                    .appearance(false)
-                                                    .h_full()
-                                                    .p_0()
-                                                    .font_family(self.library.writing_font.family())
-                                                    .text_size(px(16.))
-                                                    .line_height(relative(1.85)),
+                        // Symmetric margins wide enough for either panel: the paper never moves.
+                        div()
+                            .size_full()
+                            .px(px(SIDE_PANEL))
+                            .pt(px(64.))
+                            .pb_4()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .max_w(px(MEASURE))
+                                    .font_family(font.family())
+                                    .mx_auto()
+                                    .h_full()
+                                    .flex()
+                                    .flex_col()
+                                    .child(if self.reading && self.markdown_enabled() {
+                                        self.markdown_title().into_any_element()
+                                    } else {
+                                        Input::new(&self.title)
+                                            .appearance(false)
+                                            .p_0()
+                                            .mb(px(30.))
+                                            .font_family(font.display())
+                                            .text_size(px(markdown_view::title_size(font)
+                                                * self.library.text_scale))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .into_any_element()
+                                    })
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .flex_1()
+                                            .min_h_0()
+                                            .on_mouse_up(
+                                                MouseButton::Left,
+                                                cx.listener(Self::editor_mouse_up),
                                             )
-                                            .child(
-                                                self.marker_overlay(
+                                            .when(self.reading, |this| {
+                                                this.child(self.reading_view(cx))
+                                            })
+                                            .when(!self.reading, |this| {
+                                                this.child(
+                                                    Input::new(&self.editor)
+                                                        .appearance(false)
+                                                        .h_full()
+                                                        .p_0()
+                                                        .font_family(font.family())
+                                                        .text_size(px(self.text_size()))
+                                                        .line_height(relative(font.leading())),
+                                                )
+                                                .child(self.marker_overlay(
                                                     markers::MarkerSource::Editor(
                                                         self.editor.clone(),
                                                     ),
                                                     cx,
-                                                ),
-                                            )
-                                        }),
-                                ),
-                        ),
+                                                ))
+                                            }),
+                                    ),
+                            ),
                     )
-                    .when(self.context_open && !self.drafts_open, |this| {
-                        this.child(self.context_panel(cx))
-                    })
                     .when(self.drafts_open, |this| this.child(self.drafts_panel(cx)))
                     .when(self.stash_open, |this| this.child(self.stash_panel(cx)))
+                    .when(self.context_open && !self.stash_open, |this| {
+                        this.child(self.context_panel(cx))
+                    })
                     .when(self.lab_open, |this| this.child(self.lab_menu(cx))),
             )
-            .child(
-                div()
-                    .h(px(28.))
-                    .relative()
-                    .flex_shrink_0()
-                    .px_5()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .w(px(430.))
-                            .overflow_hidden()
-                            .text_size(px(9.))
-                            .text_color(rgb(if self.save_error || self.load_error {
-                                0xcd8d81
-                            } else {
-                                MUTED
-                            }))
-                            .child(if self.status == "All changes saved on this Mac" {
-                                String::new()
-                            } else {
-                                self.status.clone()
-                            }),
-                    )
-                    .child(
-                        pill("lab", "LAB")
-                            .absolute()
-                            .left(relative(0.5))
-                            .ml(px(-16.))
-                            .py_0()
-                            .px_2()
-                            .border_1()
-                            .border_color(rgb(LINE))
-                            .text_size(px(9.))
-                            .text_color(rgb(MUTED))
-                            .on_click(cx.listener(|s, _, w, cx| s.toggle_lab(&ToggleLab, w, cx))),
-                    )
-                    .child(
-                        pill("copy", "copy ↗")
-                            .py_0()
-                            .text_size(px(9.))
-                            .text_color(rgb(MUTED))
-                            .on_click(cx.listener(|s, _, _, cx| s.export(cx))),
-                    ),
-            )
+            .child(self.status_bar(cx))
             .when(self.palette_open, |this| {
                 this.child(self.command_palette(cx))
             })

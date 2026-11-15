@@ -1,6 +1,15 @@
 use crate::*;
 use markdown_support::{Block, Format, Kind};
 
+/// Draft title size: a large display cut for Newsreader, quieter for the other faces.
+pub(crate) fn title_size(font: typography::WritingFont) -> f32 {
+    match font {
+        typography::WritingFont::Newsreader => 40.,
+        typography::WritingFont::Menlo => 22.,
+        _ => 32.,
+    }
+}
+
 fn style(format: Format) -> HighlightStyle {
     HighlightStyle {
         font_weight: format.bold.then_some(FontWeight::BOLD),
@@ -9,17 +18,17 @@ fn style(format: Format) -> HighlightStyle {
             thickness: px(1.),
             color: None,
         }),
-        background_color: format.code.then(|| rgb(0xf3f2f5).into()),
+        background_color: format.code.then(|| rgb(TINT).into()),
         color: if format.muted {
             Some(rgb(MUTED).into())
         } else if format.link {
-            Some(rgb(0x776397).into())
+            Some(rgb(INK).into())
         } else {
             None
         },
         underline: format.link.then(|| UnderlineStyle {
             thickness: px(1.),
-            color: Some(rgb(0x9a88b5).into()),
+            color: Some(rgb(SIGNAL).into()),
             wavy: false,
         }),
         ..Default::default()
@@ -100,11 +109,13 @@ impl Verso {
             })
             .unwrap_or_default();
         let ranges = links.iter().map(|(r, _)| r.clone()).collect();
+        let font = self.library.writing_font;
         div()
-            .mb_8()
-            .text_size(px(26.))
-            .line_height(relative(1.3))
-            .font_weight(FontWeight::BOLD)
+            .mb(px(34.))
+            .font_family(font.display())
+            .text_size(px(title_size(font) * self.library.text_scale))
+            .line_height(relative(1.05))
+            .font_weight(FontWeight::MEDIUM)
             .child(
                 InteractiveText::new(
                     "markdown-title",
@@ -187,8 +198,8 @@ impl Verso {
             .overflow_x_hidden()
             .overflow_y_scroll()
             .font_family(self.library.writing_font.family())
-            .text_size(px(16.))
-            .line_height(relative(1.85))
+            .text_size(px(self.text_size()))
+            .line_height(relative(self.library.writing_font.leading()))
             .child(
                 div().w_full().min_w_0().flex().flex_col().children(
                     self.markdown
@@ -199,8 +210,9 @@ impl Verso {
                             if block.kind == Kind::Rule {
                                 return div()
                                     .my_4()
+                                    .w(px(48.))
                                     .border_t_1()
-                                    .border_color(rgb(LINE))
+                                    .border_color(rgb(RULE))
                                     .into_any_element();
                             }
                             let mut highlights: Vec<_> = block
@@ -227,13 +239,14 @@ impl Verso {
                                         cx.open_url(url);
                                     }
                                 });
+                            let body = self.text_size();
                             let size = match block.kind {
-                                Kind::Heading(1) => 26.,
-                                Kind::Heading(2) => 22.,
-                                Kind::Heading(3) => 20.,
-                                Kind::Heading(_) => 18.,
-                                Kind::Code | Kind::TableRow => 14.,
-                                _ => 16.,
+                                Kind::Heading(1) => body * 1.6,
+                                Kind::Heading(2) => body * 1.35,
+                                Kind::Heading(3) => body * 1.18,
+                                Kind::Heading(_) => body * 1.05,
+                                Kind::Code | Kind::TableRow => 14. * self.library.text_scale,
+                                _ => body,
                             };
                             div()
                                 .id(("markdown-block", index))
@@ -249,10 +262,7 @@ impl Verso {
                                 }))
                                 .text_size(px(size))
                                 .when(block.quote, |this| {
-                                    this.border_l_2()
-                                        .border_color(rgb(0xc5bdcf))
-                                        .pl_3()
-                                        .italic()
+                                    this.border_l_2().border_color(rgb(RULE)).pl_3().italic()
                                 })
                                 .when(block.depth > 0, |this| {
                                     this.child(
@@ -269,10 +279,11 @@ impl Verso {
                                         .flex_1()
                                         .relative()
                                         .when(matches!(block.kind, Kind::Heading(_)), |this| {
-                                            this.font_weight(FontWeight::BOLD)
+                                            this.font_weight(FontWeight::MEDIUM)
+                                                .line_height(relative(1.25))
                                         })
                                         .when(block.kind == Kind::Code, |this| {
-                                            this.font_family("Menlo")
+                                            this.font_family(typography::INTERFACE)
                                                 .bg(rgb(PANEL))
                                                 .border_1()
                                                 .border_color(rgb(LINE))

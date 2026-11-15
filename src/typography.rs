@@ -1,10 +1,16 @@
-use crate::{UseGeistSans, UseGeistSerif, UseMenlo, Verso};
+use crate::{UseGeistSans, UseGeistSerif, UseMenlo, UseNewsreader, Verso};
 use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
+
+/// Brand faces. Newsreader carries reading and titles; Geist Mono carries the interface.
+pub const READING: &str = "Newsreader 16pt";
+pub const DISPLAY: &str = "Newsreader 72pt";
+pub const INTERFACE: &str = "Geist Mono";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WritingFont {
+    Newsreader,
     GeistSans,
     GeistSerif,
     #[default]
@@ -15,27 +21,76 @@ pub enum WritingFont {
 impl WritingFont {
     pub fn family(self) -> &'static str {
         match self {
+            Self::Newsreader => READING,
             Self::Menlo => "Menlo",
             Self::GeistSans => "Geist",
             Self::GeistSerif => "Geist Serif",
+        }
+    }
+
+    /// Face for draft titles: a display cut where the family has one.
+    pub fn display(self) -> &'static str {
+        match self {
+            Self::Newsreader => DISPLAY,
+            other => other.family(),
+        }
+    }
+
+    /// Body size in pixels; each face is tuned to a similar apparent size.
+    pub fn size(self) -> f32 {
+        match self {
+            Self::Newsreader => 19.,
+            Self::GeistSerif => 18.,
+            Self::GeistSans => 17.,
+            Self::Menlo => 15.,
+        }
+    }
+
+    pub fn leading(self) -> f32 {
+        match self {
+            Self::Newsreader => 1.58,
+            Self::GeistSerif | Self::GeistSans => 1.62,
+            Self::Menlo => 1.75,
         }
     }
 }
 
 /// Register embedded fonts for this process only; no system installation needed.
 pub fn register_fonts(cx: &gpui::App) {
+    use std::borrow::Cow::Borrowed;
     cx.text_system()
         .add_fonts(vec![
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Regular.otf")),
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Bold.otf")),
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Geist-Italic.otf")),
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/Geist-BoldItalic.otf")),
-            std::borrow::Cow::Borrowed(include_bytes!("../assets/fonts/GeistSerif-Regular.ttf")),
+            Borrowed(include_bytes!("../assets/fonts/Geist-Regular.otf")),
+            Borrowed(include_bytes!("../assets/fonts/Geist-Bold.otf")),
+            Borrowed(include_bytes!("../assets/fonts/Geist-Italic.otf")),
+            Borrowed(include_bytes!("../assets/fonts/Geist-BoldItalic.otf")),
+            Borrowed(include_bytes!("../assets/fonts/GeistSerif-Regular.ttf")),
+            Borrowed(include_bytes!("../assets/fonts/GeistMono-Regular.otf")),
+            Borrowed(include_bytes!("../assets/fonts/GeistMono-Medium.otf")),
+            Borrowed(include_bytes!("../assets/fonts/Newsreader16pt-Regular.ttf")),
+            Borrowed(include_bytes!("../assets/fonts/Newsreader16pt-Italic.ttf")),
+            Borrowed(include_bytes!("../assets/fonts/Newsreader16pt-Medium.ttf")),
+            Borrowed(include_bytes!(
+                "../assets/fonts/Newsreader16pt-SemiBold.ttf"
+            )),
+            Borrowed(include_bytes!(
+                "../assets/fonts/Newsreader16pt-SemiBoldItalic.ttf"
+            )),
+            Borrowed(include_bytes!("../assets/fonts/Newsreader72pt-Medium.ttf")),
         ])
-        .expect("Could not load bundled Geist fonts");
+        .expect("Could not load bundled fonts");
 }
 
 impl Verso {
+    pub(crate) fn use_newsreader(
+        &mut self,
+        _: &UseNewsreader,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_writing_font(WritingFont::Newsreader, cx);
+    }
+
     pub(crate) fn use_geist_sans(
         &mut self,
         _: &UseGeistSans,
@@ -79,6 +134,7 @@ mod tests {
         let mut library: Library = serde_json::from_value(value).unwrap();
         assert_eq!(library.writing_font, WritingFont::Menlo);
         for font in [
+            WritingFont::Newsreader,
             WritingFont::GeistSans,
             WritingFont::GeistSerif,
             WritingFont::Menlo,
@@ -93,5 +149,19 @@ mod tests {
             serde_json::from_str::<WritingFont>("\"future_font\"").unwrap(),
             WritingFont::Menlo
         );
+        assert_eq!(Library::default().writing_font, WritingFont::Newsreader);
+    }
+
+    #[test]
+    fn libraries_from_before_the_brand_switch_to_newsreader_once() {
+        let mut value = serde_json::to_value(Library::default()).unwrap();
+        value["writing_font"] = "menlo".into();
+        value.as_object_mut().unwrap().remove("design_revision");
+        let mut library: Library = serde_json::from_value(value).unwrap();
+        library.adopt_design();
+        assert_eq!(library.writing_font, WritingFont::Newsreader);
+        library.writing_font = WritingFont::Menlo;
+        library.adopt_design();
+        assert_eq!(library.writing_font, WritingFont::Menlo);
     }
 }

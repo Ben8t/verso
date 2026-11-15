@@ -69,6 +69,12 @@ pub struct LabProposal {
 pub struct Library {
     #[serde(default)]
     pub writing_font: crate::typography::WritingFont,
+    /// Bumped when a new house style should be applied once to existing libraries.
+    #[serde(default)]
+    pub design_revision: u32,
+    /// Writing text zoom, 1.0 = the font's own size. Interface chrome stays fixed.
+    #[serde(default = "unit_scale")]
+    pub text_scale: f32,
     pub version: u32,
     pub active: usize,
     pub drafts: Vec<Draft>,
@@ -117,7 +123,9 @@ impl Default for Library {
             "A draft is a conversation with yourself. Leave a little space for an answer.".into(),
         );
         Self {
-            writing_font: Default::default(),
+            writing_font: crate::typography::WritingFont::Newsreader,
+            design_revision: DESIGN_REVISION,
+            text_scale: 1.,
             version: 1,
             active: 0,
             drafts: vec![draft],
@@ -126,12 +134,34 @@ impl Default for Library {
     }
 }
 
+fn unit_scale() -> f32 {
+    1.
+}
+
+pub const MIN_SCALE: f32 = 0.7;
+pub const MAX_SCALE: f32 = 1.8;
+
+/// Next zoom step in tenths, clamped to the supported range.
+pub fn step_scale(scale: f32, steps: i32) -> f32 {
+    ((scale * 10.).round() + steps as f32).clamp(MIN_SCALE * 10., MAX_SCALE * 10.) / 10.
+}
+
+/// Revision 1 introduced the Newsreader house style.
+const DESIGN_REVISION: u32 = 1;
+
 impl Library {
+    /// Switch an older library to the current house style once; later font choices stick.
+    pub fn adopt_design(&mut self) {
+        if self.design_revision < DESIGN_REVISION {
+            self.writing_font = crate::typography::WritingFont::Newsreader;
+            self.design_revision = DESIGN_REVISION;
+        }
+    }
     pub fn load(path: &Path) -> Result<Self, String> {
         if !path.exists() {
             return Ok(Self::default());
         }
-        let library: Self =
+        let mut library: Self =
             serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
                 .map_err(|e| e.to_string())?;
         if library.version != 1
@@ -140,6 +170,7 @@ impl Library {
         {
             return Err("The saved library has an unsupported format".into());
         }
+        library.adopt_design();
         Ok(library)
     }
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -243,6 +274,12 @@ impl Draft {
         active.active = target_slot;
         active.detached = false;
         true
+    }
+    /// Keep the wording now in the text and forget the other takes for this passage.
+    pub fn settle(&mut self, id: &str) -> bool {
+        let before = self.alternatives.len();
+        self.alternatives.retain(|a| a.id != id || a.detached);
+        self.alternatives.len() != before
     }
     pub fn alternative_at(&self, cursor: usize) -> Option<&Alternative> {
         self.alternatives
@@ -631,7 +668,8 @@ mod lab_tests {
     }
 }
 
-pub fn scoped_range(text: &str, selection: Range<usize>, scope: &str) -> Range<usize> {
+/// The selection itself, or the word around a bare caret.
+pub fn passage_range(text: &str, selection: Range<usize>) -> Range<usize> {
     if !selection.is_empty() {
         return selection;
     }
@@ -639,11 +677,7 @@ pub fn scoped_range(text: &str, selection: Range<usize>, scope: &str) -> Range<u
     if !text.is_char_boundary(cursor) {
         return 0..0;
     }
-    let separator = |c: char| match scope {
-        "Word" => c.is_whitespace(),
-        "Sentence" => ".!?\n".contains(c),
-        _ => c == '\n',
-    };
+    let separator = char::is_whitespace;
     let start = text[..cursor]
         .char_indices()
         .rev()
@@ -653,25 +687,50 @@ pub fn scoped_range(text: &str, selection: Range<usize>, scope: &str) -> Range<u
     let end = text[cursor..]
         .char_indices()
         .find(|(_, c)| separator(*c))
-        .map(|(i, c)| {
-            cursor
-                + i
-                + if scope == "Sentence" && c != '\n' {
-                    c.len_utf8()
-                } else {
-                    0
-                }
-        })
+        .map(|(i, _)| cursor + i)
         .unwrap_or(text.len());
+    // Leave surrounding punctuation in place: "there." targets `there`.
+    let edge = |c: char| {
+        c.is_whitespace() || (c.is_ascii_punctuation() && c != '-') || "“”‘’«»…—–".contains(c)
+    };
     let segment = &text[start..end];
-    let trimmed = segment.trim();
-    let leading = segment.len() - segment.trim_start().len();
+    let trimmed = segment.trim_matches(edge);
+    if trimmed.is_empty() {
+        let plain = segment.trim();
+        let leading = segment.len() - segment.trim_start().len();
+        return start + leading..start + leading + plain.len();
+    }
+    let leading = segment.len() - segment.trim_start_matches(edge).len();
     start + leading..start + leading + trimmed.len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn keeping_a_take_leaves_its_text_and_drops_the_group() {
+        let mut d = Draft::new("Test");
+        d.text = "The moon is there.".into();
+        let start = d.text.find("there").unwrap();
+        d.add_alternative(start..start + 5, "over there".into());
+        let id = d.alternatives[0].id.clone();
+        assert!(d.choose(&id, 0));
+        assert!(d.settle(&id));
+        assert_eq!(d.text, "The moon is over there.");
+        assert!(d.alternatives.is_empty());
+        assert!(!d.settle(&id));
+    }
+    #[test]
+    fn text_zoom_steps_in_tenths_within_bounds_and_defaults_for_old_libraries() {
+        assert_eq!(step_scale(1., 1), 1.1);
+        assert_eq!(step_scale(1.1, -2), 0.9);
+        assert_eq!(step_scale(MAX_SCALE, 3), MAX_SCALE);
+        assert_eq!(step_scale(MIN_SCALE, -1), MIN_SCALE);
+        let mut value = serde_json::to_value(Library::default()).unwrap();
+        value.as_object_mut().unwrap().remove("text_scale");
+        let library: Library = serde_json::from_value(value).unwrap();
+        assert_eq!(library.text_scale, 1.);
+    }
     #[test]
     fn arrows_cycle_the_full_ring_in_both_directions() {
         let mut d = Draft::new("Test");
@@ -731,22 +790,22 @@ mod tests {
         d.edit("cafè calm".into());
         assert_eq!(d.alternatives[0].range, 6..10);
         assert!(!d.alternatives[0].detached);
-        assert_eq!(scoped_range("One. Two!", 6..6, "Sentence"), 5..9);
     }
     #[test]
-    fn scopes_cover_words_sentences_and_paragraphs() {
+    fn a_bare_caret_takes_its_word_and_a_selection_is_kept_exactly() {
         let text = "One short thought. A second sentence.\n\nA different paragraph.";
         let caret = text.find("short").unwrap() + 2;
-        assert_eq!(&text[scoped_range(text, caret..caret, "Word")], "short");
-        assert_eq!(
-            &text[scoped_range(text, caret..caret, "Sentence")],
-            "One short thought."
-        );
-        assert_eq!(
-            &text[scoped_range(text, caret..caret, "Paragraph")],
-            "One short thought. A second sentence."
-        );
-        assert_eq!(scoped_range(text, 4..9, "Paragraph"), 4..9);
+        assert_eq!(&text[passage_range(text, caret..caret)], "short");
+        let end = text.find("A different").unwrap();
+        assert_eq!(&text[passage_range(text, end..end)], "A");
+        assert_eq!(passage_range(text, 4..18), 4..18);
+        assert_eq!(passage_range("", 0..0), 0..0);
+        let caret = text.find("thought").unwrap() + 3;
+        assert_eq!(&text[passage_range(text, caret..caret)], "thought");
+        let quoted = "He said “there,” twice.";
+        let caret = quoted.find("there").unwrap() + 1;
+        assert_eq!(&quoted[passage_range(quoted, caret..caret)], "there");
+        assert_eq!(&"well-made"[passage_range("well-made", 2..2)], "well-made");
     }
     #[test]
     fn dim_ranges_do_not_leak_to_other_words() {

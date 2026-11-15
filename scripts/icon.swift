@@ -25,26 +25,12 @@ for size in [16, 32, 128, 256, 512] {
         context.cgContext.scaleBy(x: CGFloat(pixels) / 1024, y: CGFloat(pixels) / 1024)
         let tile = NSRect(x: 72, y: 72, width: 880, height: 880)
         NSBezierPath(roundedRect: tile, xRadius: 196, yRadius: 196).addClip()
-        // macOS normalizes the tile, so inset the artwork inside its background.
-        let background = NSColor(srgbRed: 236.0 / 255, green: 225.0 / 255,
-            blue: 219.0 / 255, alpha: 1)
-        background.setFill()
-        tile.fill()
-        let artwork = tile.insetBy(dx: 80, dy: 80)
-        source.draw(in: artwork, from: NSRect(origin: .zero, size: source.size),
-            operation: .sourceOver, fraction: 1)
-        // Blend only the source image's empty outer edge into the warm canvas.
-        // This retains the selected artwork and avoids a rectangular seam.
-        let feather: CGFloat = 16
-        let fade = NSGradient(starting: background, ending: background.withAlphaComponent(0))!
-        for (rect, angle) in [
-            (NSRect(x: artwork.minX, y: artwork.minY, width: feather, height: artwork.height), CGFloat(0)),
-            (NSRect(x: artwork.maxX - feather, y: artwork.minY, width: feather, height: artwork.height), CGFloat(180)),
-            (NSRect(x: artwork.minX, y: artwork.minY, width: artwork.width, height: feather), CGFloat(90)),
-            (NSRect(x: artwork.minX, y: artwork.maxY - feather, width: artwork.width, height: feather), CGFloat(270)),
-        ] {
-            fade.draw(in: rect, angle: angle)
-        }
+        // The source includes a white surround. Crop to its rounded tile and
+        // clip it to the standard macOS icon silhouette with transparent margins.
+        let inset = source.size.width * 0.065
+        let crop = NSRect(x: inset, y: inset,
+            width: source.size.width - inset * 2, height: source.size.height - inset * 2)
+        source.draw(in: tile, from: crop, operation: .sourceOver, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
         let suffix = scale == 2 ? "@2x" : ""
         try bitmap.representation(using: .png, properties: [:])!.write(

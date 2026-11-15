@@ -10,6 +10,10 @@ pub enum MarkerSource {
     Reading(TextLayout),
 }
 
+/// Alternative dot diameter and spacing, in pixels.
+const DOT: f32 = 3.6;
+const DOT_STEP: f32 = 6.6;
+
 pub type MarkerClick = Rc<dyn Fn(&str, usize, &mut Window, &mut App)>;
 
 /// Tiny alternative controls, painted after the text so they share its actual layout.
@@ -36,9 +40,9 @@ pub fn alternative_markers(
                     };
                     let active = group.range == selected;
                     let underline_color = if active {
-                        rgba(0x8981b3aa)
+                        rgba(0x6f6f6fcc)
                     } else {
-                        rgba(0x8981b359)
+                        rgba(0x96969699)
                     };
                     for fragment in &fragments {
                         // Close to the baseline, leaving room below for the little dots.
@@ -56,11 +60,11 @@ pub fn alternative_markers(
                     else {
                         continue;
                     };
-                    let diameter = px(2.2);
-                    let step = px(4.5);
+                    let diameter = px(DOT);
+                    let step = px(DOT_STEP);
                     let count = group.choices.len() + 1;
                     let width = step * (count.saturating_sub(1) as f32) + diameter;
-                    let y = last.baseline + last.descent * 0.45 + px(4.5);
+                    let y = last.baseline + last.descent * 0.45 + px(5.);
                     let x = last.bounds.center().x - width / 2.;
                     let row = Bounds::new(point(x, y), size(width, diameter));
                     if !clip.contains(&row.center()) {
@@ -70,16 +74,16 @@ pub fn alternative_markers(
                         let dot_bounds =
                             Bounds::new(point(x + step * dot as f32, y), size(diameter, diameter));
                         let color = if dot == group.active {
-                            rgba(0x8981b3d9)
+                            rgba(0x7a7a7ae6)
                         } else {
-                            rgba(0x8981b380)
+                            rgba(0x969696b3)
                         };
                         let paint = if dot == group.active {
                             fill(dot_bounds, color)
                         } else {
                             fill(dot_bounds, transparent_black())
                                 .border_color(color)
-                                .border_widths(px(0.55))
+                                .border_widths(px(0.8))
                         };
                         window.paint_quad(paint.corner_radii(diameter / 2.));
                     }
@@ -112,7 +116,7 @@ pub fn alternative_markers(
                 }
                 for (id, row, count) in &controls {
                     if row.dilate(px(3.)).contains(&event.position) {
-                        let dot = ((event.position.x - row.left() - px(1.1)) / px(4.5))
+                        let dot = ((event.position.x - row.left() - px(DOT / 2.)) / px(DOT_STEP))
                             .round()
                             .clamp(0., (count - 1) as f32)
                             as usize;
