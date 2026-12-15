@@ -4,7 +4,8 @@ use crate::*;
 const SIDE_PANEL: f32 = 300.;
 const DRAFTS_PANEL: f32 = 248.;
 /// Text column: about 58 characters of Newsreader at 19px.
-const MEASURE: f32 = 600.;
+/// Space between the window (or an open panel) and the page.
+const PAGE_MARGIN: f32 = 72.;
 
 impl Verso {
     fn context_panel(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -104,9 +105,7 @@ impl Verso {
                             .p(px(10.))
                             .rounded(px(RADIUS))
                             .cursor_pointer()
-                            .border_1()
-                            .border_color(if on { rgb(LINE).into() } else { transparent_black() })
-                            .when(on, |this| this.bg(rgb(PAPER)))
+                            .when(on, |this| this.bg(rgb(PAPER)).shadow_sm())
                             .when(!on, |this| this.hover(|s| s.bg(rgb(TINT))))
                             .child(
                                 div()
@@ -247,7 +246,7 @@ impl Verso {
                                     .text_size(px(10.5))
                                     .px(px(6.))
                                     .border_1()
-                                    .border_color(rgba(0xf5f3ef59))
+                                    .border_color(rgba(0xf5f5f559))
                                     .rounded(px(RADIUS * 0.6))
                                     .child("⌘↩"),
                             )
@@ -632,8 +631,6 @@ impl Verso {
             .items_center()
             .justify_end()
             .px(px(16.))
-            .border_b_1()
-            .border_color(rgb(LINE))
             .child(
                 div()
                     .absolute()
@@ -669,6 +666,24 @@ impl Verso {
                     .text_color(rgb(MUTED))
                     .child(format!("{} words · {state}", group_thousands(words))),
             )
+            .child(
+                div()
+                    .id("commands")
+                    .ml_4()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_1()
+                    .py_1()
+                    .rounded(px(RADIUS * 0.6))
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .text_color(rgb(MUTED))
+                    .hover(|s| s.text_color(rgb(INK)))
+                    .child(kbd("⌘K"))
+                    .child("Commands")
+                    .on_click(cx.listener(|s, _, w, cx| s.writing_actions(&WritingActions, w, cx))),
+            )
     }
 
     fn status_bar(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -686,44 +701,32 @@ impl Verso {
             .px(px(12.))
             .flex()
             .items_center()
-            .justify_between()
-            .border_t_1()
-            .border_color(rgb(LINE))
+            .justify_end()
             .text_size(px(11.5))
             .text_color(rgb(MUTED))
-            .child(
-                div()
-                    .id("commands")
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_1()
-                    .py_1()
-                    .rounded(px(RADIUS * 0.6))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(rgb(INK)))
-                    .child(kbd("⌘K"))
-                    .child("Commands")
-                    .on_click(cx.listener(|s, _, w, cx| s.writing_actions(&WritingActions, w, cx))),
-            )
-            .child(
-                div().absolute().left(relative(0.5)).ml(px(-22.)).child(
+            .when_some(self.update.as_ref(), |this, release| {
+                this.child(
                     div()
-                        .id("lab")
-                        .w(px(44.))
-                        .flex()
-                        .justify_center()
+                        .id("update")
+                        .absolute()
+                        .left(px(12.))
+                        .px(px(10.))
+                        .py(px(3.))
                         .rounded_full()
-                        .border_1()
-                        .border_color(if self.lab_open { rgb(INK) } else { rgb(RULE) })
-                        .text_color(rgb(if self.lab_open { INK } else { MUTED }))
-                        .text_size(px(10.))
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(rgb(INK)))
-                        .child("LAB")
-                        .on_click(cx.listener(|s, _, w, cx| s.toggle_lab(&ToggleLab, w, cx))),
-                ),
-            )
+                        .bg(rgb(INK))
+                        .text_color(rgb(PAPER))
+                        .text_size(px(11.))
+                        .when(!self.updating, |this| {
+                            this.cursor_pointer().hover(|s| s.opacity(0.85))
+                        })
+                        .child(if self.updating {
+                            "Updating…".to_string()
+                        } else {
+                            format!("Update to {}", release.version)
+                        })
+                        .on_click(cx.listener(|s, _, w, cx| s.install_update(w, cx))),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -822,11 +825,16 @@ impl Render for Verso {
             .on_action(cx.listener(Self::remove_highlight))
             .on_action(cx.listener(Self::move_to_overflow))
             .on_action(cx.listener(Self::writing_actions))
-            .on_action(cx.listener(Self::toggle_lab))
             .on_action(cx.listener(Self::use_newsreader))
             .on_action(cx.listener(Self::use_geist_sans))
             .on_action(cx.listener(Self::use_geist_serif))
             .on_action(cx.listener(Self::use_menlo))
+            .on_action(cx.listener(Self::page_narrow))
+            .on_action(cx.listener(Self::page_medium))
+            .on_action(cx.listener(Self::page_wide))
+            .on_action(cx.listener(Self::page_full))
+            .on_action(cx.listener(Self::open_recent))
+            .on_action(cx.listener(Self::clear_recent))
             .on_action(cx.listener(Self::keep_alternative))
             .on_action(cx.listener(Self::zoom_in))
             .on_action(cx.listener(Self::zoom_out))
@@ -838,18 +846,25 @@ impl Render for Verso {
                     .flex_1()
                     .min_h_0()
                     .child(
-                        // Symmetric margins wide enough for either panel: the paper never moves.
+                        // A centered column; an open panel pushes its edge of the page in.
                         div()
                             .size_full()
-                            .px(px(SIDE_PANEL))
+                            .pl(px(if self.drafts_open { DRAFTS_PANEL + PAGE_MARGIN } else { PAGE_MARGIN }))
+                            .pr(px(if self.stash_open || self.context_open {
+                                SIDE_PANEL + PAGE_MARGIN
+                            } else {
+                                PAGE_MARGIN
+                            }))
                             .pt(px(64.))
                             .pb_4()
                             .child(
                                 div()
                                     .w_full()
-                                    .max_w(px(MEASURE))
-                                    .font_family(font.family())
+                                    .when_some(self.library.page_width.measure(), |this, measure| {
+                                        this.max_w(px(measure * self.library.text_scale))
+                                    })
                                     .mx_auto()
+                                    .font_family(font.family())
                                     .h_full()
                                     .flex()
                                     .flex_col()
@@ -902,8 +917,7 @@ impl Render for Verso {
                     .when(self.stash_open, |this| this.child(self.stash_panel(cx)))
                     .when(self.context_open && !self.stash_open, |this| {
                         this.child(self.context_panel(cx))
-                    })
-                    .when(self.lab_open, |this| this.child(self.lab_menu(cx))),
+                    }),
             )
             .child(self.status_bar(cx))
             .when(self.palette_open, |this| {

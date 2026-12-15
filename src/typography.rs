@@ -1,4 +1,7 @@
-use crate::{UseGeistSans, UseGeistSerif, UseMenlo, UseNewsreader, Verso};
+use crate::{
+    PageFull, PageMedium, PageNarrow, PageWide, UseGeistSans, UseGeistSerif, UseMenlo,
+    UseNewsreader, Verso,
+};
 use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
 
@@ -122,8 +125,68 @@ impl Verso {
     }
 }
 
+/// How wide the body text runs, set from View → Page Width. Left-aligned in every case.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageWidth {
+    Narrow,
+    #[default]
+    Medium,
+    Wide,
+    Full,
+}
+
+impl PageWidth {
+    /// Body measure in pixels at 100% zoom; `None` fills the window.
+    pub fn measure(self) -> Option<f32> {
+        match self {
+            Self::Narrow => Some(560.),
+            Self::Medium => Some(680.),
+            Self::Wide => Some(840.),
+            Self::Full => None,
+        }
+    }
+}
+
+impl Verso {
+    pub(crate) fn set_page_width(&mut self, width: PageWidth, cx: &mut Context<Self>) {
+        if self.library.page_width != width {
+            self.library.page_width = width;
+            self.persist();
+        }
+        cx.notify();
+    }
+    pub(crate) fn page_narrow(&mut self, _: &PageNarrow, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_page_width(PageWidth::Narrow, cx);
+    }
+    pub(crate) fn page_medium(&mut self, _: &PageMedium, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_page_width(PageWidth::Medium, cx);
+    }
+    pub(crate) fn page_wide(&mut self, _: &PageWide, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_page_width(PageWidth::Wide, cx);
+    }
+    pub(crate) fn page_full(&mut self, _: &PageFull, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_page_width(PageWidth::Full, cx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_width_defaults_to_medium_and_round_trips() {
+        use super::PageWidth;
+        let mut value = serde_json::to_value(Library::default()).unwrap();
+        value.as_object_mut().unwrap().remove("page_width");
+        let mut library: Library = serde_json::from_value(value).unwrap();
+        assert_eq!(library.page_width, PageWidth::Medium);
+        for width in [PageWidth::Narrow, PageWidth::Medium, PageWidth::Wide, PageWidth::Full] {
+            library.page_width = width;
+            let restored: Library =
+                serde_json::from_slice(&serde_json::to_vec(&library).unwrap()).unwrap();
+            assert_eq!(restored.page_width, width);
+        }
+    }
+
     use super::WritingFont;
     use crate::document::Library;
 

@@ -330,7 +330,7 @@ mod tests {
             (
                 4..6,
                 HighlightStyle {
-                    background_color: Some(rgb(0xffeeaa).into()),
+                    background_color: Some(rgb(0xe2e2e2).into()),
                     ..Default::default()
                 },
             ),

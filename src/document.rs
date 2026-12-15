@@ -29,12 +29,11 @@ pub struct Draft {
     pub lab_hidden: Vec<String>,
     #[serde(default)]
     pub lab_checked: Vec<String>,
-    #[serde(default)]
+    /// Trim versions from earlier builds; read once and retired into Overflow on load.
+    #[serde(default, skip_serializing)]
     pub lab_versions: Vec<LabVersion>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub lab_active: u8,
-    #[serde(default)]
-    pub lab_proposal: Option<LabProposal>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -59,13 +58,6 @@ pub struct LabVersion {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct LabProposal {
-    pub source: String,
-    pub text: String,
-    pub summary: String,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
 pub struct Library {
     #[serde(default)]
     pub writing_font: crate::typography::WritingFont,
@@ -75,6 +67,11 @@ pub struct Library {
     /// Writing text zoom, 1.0 = the font's own size. Interface chrome stays fixed.
     #[serde(default = "unit_scale")]
     pub text_scale: f32,
+    #[serde(default)]
+    pub page_width: crate::typography::PageWidth,
+    /// Files opened most recently first, for File → Open Recent.
+    #[serde(default)]
+    pub recent_files: Vec<std::path::PathBuf>,
     pub version: u32,
     pub active: usize,
     pub drafts: Vec<Draft>,
@@ -126,6 +123,8 @@ impl Default for Library {
             writing_font: crate::typography::WritingFont::Newsreader,
             design_revision: DESIGN_REVISION,
             text_scale: 1.,
+            page_width: Default::default(),
+            recent_files: vec![],
             version: 1,
             active: 0,
             drafts: vec![draft],
@@ -145,6 +144,8 @@ pub const MAX_SCALE: f32 = 1.8;
 pub fn step_scale(scale: f32, steps: i32) -> f32 {
     ((scale * 10.).round() + steps as f32).clamp(MIN_SCALE * 10., MAX_SCALE * 10.) / 10.
 }
+
+const RECENT_FILES: usize = 10;
 
 /// Revision 1 introduced the Newsreader house style.
 const DESIGN_REVISION: u32 = 1;
@@ -171,7 +172,26 @@ impl Library {
             return Err("The saved library has an unsupported format".into());
         }
         library.adopt_design();
+        library.drafts.iter_mut().for_each(Draft::retire_lab_versions);
+        if library.recent_files.is_empty() {
+            // Seed from drafts already linked to files, newest first.
+            let linked: Vec<_> = library
+                .drafts
+                .iter()
+                .rev()
+                .filter_map(|d| d.source_file.as_ref().map(|f| f.path.clone()))
+                .collect();
+            for path in linked.into_iter().rev() {
+                library.remember_file(path);
+            }
+        }
         Ok(library)
+    }
+    /// Put `path` first in the recent files list, keeping at most ten distinct entries.
+    pub fn remember_file(&mut self, path: std::path::PathBuf) {
+        self.recent_files.retain(|p| p != &path);
+        self.recent_files.insert(0, path);
+        self.recent_files.truncate(RECENT_FILES);
     }
     pub fn save(&self, path: &Path) -> Result<(), String> {
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
@@ -207,7 +227,6 @@ impl Draft {
             lab_checked: vec![],
             lab_versions: vec![],
             lab_active: 0,
-            lab_proposal: None,
         }
     }
     pub fn add_alternative(&mut self, range: Range<usize>, choice: String) {
@@ -390,77 +409,29 @@ impl Draft {
         self.lab_hidden.retain(|kind| {
             self.lab_checked.contains(kind) || self.lab_marks.iter().any(|m| &m.kind == kind)
         });
-        self.lab_proposal = None;
         self.text = text;
     }
 
-    fn lab_snapshot(&self) -> LabVersion {
-        LabVersion {
-            reduction: self.lab_active,
-            text: self.text.clone(),
-            alternatives: self.alternatives.clone(),
-            dimmed: self.dimmed.clone(),
-            marks: self.lab_marks.clone(),
-            hidden: self.lab_hidden.clone(),
-            checked: self.lab_checked.clone(),
+    /// Earlier builds kept trimmed versions beside the draft. Keep the text on screen and
+    /// set every other saved version aside in Overflow so no wording is lost.
+    pub fn retire_lab_versions(&mut self) {
+        for version in std::mem::take(&mut self.lab_versions) {
+            if version.reduction != self.lab_active
+                && version.text != self.text
+                && !self.stash.contains(&version.text)
+            {
+                self.stash.push(version.text);
+            }
         }
+        self.lab_active = 0;
     }
-    fn save_lab_snapshot(&mut self) {
-        let current = self.lab_snapshot();
-        if let Some(slot) = self
-            .lab_versions
-            .iter_mut()
-            .find(|v| v.reduction == self.lab_active)
-        {
-            *slot = current;
-        } else {
-            self.lab_versions.push(current);
-        }
-    }
-    pub fn lab_original(&mut self) -> String {
-        self.save_lab_snapshot();
-        self.lab_versions
-            .iter()
-            .find(|v| v.reduction == 0)
-            .map(|v| v.text.clone())
-            .unwrap_or_else(|| self.text.clone())
-    }
-    pub fn choose_lab_version(&mut self, reduction: u8) -> bool {
-        if self.lab_active == reduction {
-            return true;
-        }
-        let Some(version) = self
-            .lab_versions
-            .iter()
-            .find(|v| v.reduction == reduction)
-            .cloned()
-        else {
-            return false;
-        };
-        self.save_lab_snapshot();
-        self.text = version.text;
-        self.alternatives = version.alternatives;
-        self.dimmed = version.dimmed;
-        self.lab_marks = version.marks;
-        self.lab_hidden = version.hidden;
-        self.lab_checked = version.checked;
-        self.lab_active = reduction;
-        self.lab_proposal = None;
-        true
-    }
-    pub fn add_lab_trim(&mut self, reduction: u8, text: String) {
-        self.save_lab_snapshot();
-        self.lab_versions.retain(|v| v.reduction != reduction);
-        self.lab_versions.push(LabVersion {
-            reduction,
-            text,
-            alternatives: vec![],
-            dimmed: vec![],
-            marks: vec![],
-            hidden: vec![],
-            checked: vec![],
-        });
-        self.choose_lab_version(reduction);
+
+    /// Empty Overflow: set-aside passages and alternatives whose passage was removed.
+    pub fn clear_overflow(&mut self) -> bool {
+        let before = self.stash.len() + self.alternatives.len();
+        self.stash.clear();
+        self.alternatives.retain(|a| !a.detached);
+        before != self.stash.len() + self.alternatives.len()
     }
 
     pub fn has_lab_check(&self, kind: &str) -> bool {
@@ -532,7 +503,7 @@ mod lab_tests {
     use super::*;
 
     #[test]
-    fn cached_check_visibility_is_independent_and_survives_reload_and_version_switches() {
+    fn cached_check_visibility_is_independent_and_survives_reload() {
         let mut draft = Draft::new("Test");
         draft.text = "A vague sentence. A long sentence.".into();
         draft.lab_marks.push(LabMark {
@@ -547,10 +518,6 @@ mod lab_tests {
         assert!(draft.lab_check_visible("long"));
         assert!(!draft.toggle_lab_check("tone"));
         assert_eq!(draft.lab_marks.len(), 1);
-        draft.lab_original();
-        draft.add_lab_trim(10, "A vague sentence.".into());
-        assert!(!draft.has_lab_check("weak"));
-        draft.choose_lab_version(0);
         let mut restored: Draft =
             serde_json::from_slice(&serde_json::to_vec(&draft).unwrap()).unwrap();
         assert!(restored.has_lab_check("weak"));
@@ -599,39 +566,45 @@ mod lab_tests {
     }
 
     #[test]
-    fn trim_versions_restore_original_annotations_and_independent_edits_after_reload() {
+    fn recent_files_move_to_front_without_duplicates_and_keep_ten() {
+        let mut library = Library::default();
+        for i in 0..12 {
+            library.remember_file(format!("/tmp/{i}.md").into());
+        }
+        library.remember_file("/tmp/5.md".into());
+        assert_eq!(library.recent_files.len(), 10);
+        assert_eq!(library.recent_files[0], std::path::PathBuf::from("/tmp/5.md"));
+        assert_eq!(library.recent_files[1], std::path::PathBuf::from("/tmp/11.md"));
+        assert_eq!(library.recent_files.iter().filter(|p| p.ends_with("5.md")).count(), 1);
+    }
+
+    #[test]
+    fn clearing_overflow_keeps_attached_alternatives() {
         let mut draft = Draft::new("Test");
-        draft.text = "A café needs a little room to think.".into();
-        let original = draft.text.clone();
-        draft.add_alternative(2..7, "coffee shop".into());
-        draft.dimmed.push(14..27);
-        draft.lab_marks.push(LabMark {
-            range: 14..27,
-            quote: "a little room".into(),
-            reason: "Consider a shorter phrase.".into(),
-            kind: "weak".into(),
-        });
-        assert_eq!(draft.lab_original(), original);
-        draft.add_lab_trim(10, "A café needs room to think.".into());
-        assert_eq!(draft.lab_active, 10);
-        assert!(draft.alternatives.is_empty());
-        draft.edit("A quiet café needs room to think.".into());
-        draft.choose_lab_version(10);
-        assert!(draft.text.starts_with("A quiet"));
-        assert!(draft.choose_lab_version(0));
-        assert_eq!(draft.text, original);
-        assert_eq!(draft.alternatives[0].choices, vec!["coffee shop"]);
-        assert_eq!(draft.dimmed, vec![14..27]);
-        assert_eq!(
-            draft.text.get(draft.lab_marks[0].range.clone()),
-            Some("a little room")
-        );
-        assert_eq!(draft.lab_marks.len(), 1);
-        let mut restored: Draft =
-            serde_json::from_slice(&serde_json::to_vec(&draft).unwrap()).unwrap();
-        assert!(restored.choose_lab_version(10));
-        assert_eq!(restored.text, "A quiet café needs room to think.");
-        assert_eq!(restored.lab_original(), original);
+        draft.text = "One two three.".into();
+        draft.add_alternative(0..3, "Uno".into());
+        draft.add_alternative(4..7, "Dos".into());
+        draft.alternatives[1].detached = true;
+        draft.stash.push("Set aside.".into());
+        assert!(draft.clear_overflow());
+        assert!(draft.stash.is_empty());
+        assert_eq!(draft.alternatives.len(), 1);
+        assert!(!draft.alternatives[0].detached);
+        assert!(!draft.clear_overflow());
+    }
+
+    #[test]
+    fn legacy_trim_versions_move_to_overflow_and_are_not_saved_again() {
+        let legacy = serde_json::json!({"id":"d","title":"T","text":"A café needs room.","alternatives":[],"dimmed":[],"stash":[],
+            "lab_active":10,"lab_versions":[
+                {"reduction":0,"text":"A café needs a little room.","alternatives":[],"dimmed":[],"marks":[]},
+                {"reduction":10,"text":"A café needs room.","alternatives":[],"dimmed":[],"marks":[]}]});
+        let mut draft: Draft = serde_json::from_value(legacy).unwrap();
+        draft.retire_lab_versions();
+        assert_eq!(draft.text, "A café needs room.");
+        assert_eq!(draft.stash, vec!["A café needs a little room."]);
+        let saved = serde_json::to_value(&draft).unwrap();
+        assert!(saved.get("lab_versions").is_none() && saved.get("lab_active").is_none());
     }
 
     #[test]
@@ -644,14 +617,8 @@ mod lab_tests {
             reason: "A hedge.".into(),
             kind: "filler".into(),
         });
-        draft.lab_proposal = Some(LabProposal {
-            source: draft.text.clone(),
-            text: "Café helps.".into(),
-            summary: "Trim.".into(),
-        });
         draft.edit(format!("🪴 {}", draft.text));
         assert_eq!(draft.lab_marks[0].range, 11..18);
-        assert!(draft.lab_proposal.is_none());
         let range = draft.lab_marks[0].range.clone();
         draft.replace(range, "sometimes");
         assert!(draft.lab_marks.is_empty());

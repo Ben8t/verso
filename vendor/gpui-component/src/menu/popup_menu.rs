@@ -1036,7 +1036,7 @@ impl PopupMenu {
 
         let (item_height, radius) = match self.size {
             Size::Small => (px(20.), options.radius.half()),
-            _ => (px(26.), options.radius),
+            _ => (px(30.), options.radius),
         };
 
         let this = MenuItemElement::new(ix, &group_name)
@@ -1062,10 +1062,8 @@ impl PopupMenu {
             PopupMenuItem::Separator => this
                 .h_auto()
                 .p_0()
-                .my_0p5()
-                .mx_neg_1()
-                .h(px(1.))
-                .bg(cx.theme().border)
+                // Verso: groups are separated by space alone, without a rule.
+                .h(px(8.))
                 .disabled(true),
             PopupMenuItem::Label(label) => this.disabled(true).cursor_default().child(
                 h_flex()
@@ -1272,12 +1270,14 @@ impl Render for PopupMenu {
                 this.dismiss(&Cancel, window, cx);
             }))
             .popover_style(cx)
+            // Verso: a borderless menu that floats on its shadow.
+            .border_0()
             .text_color(cx.theme().popover_foreground)
             .relative()
             .child(
                 v_flex()
                     .id("items")
-                    .p_1()
+                    .p(px(6.))
                     .gap_y_0p5()
                     .min_w(rems(8.))
                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))

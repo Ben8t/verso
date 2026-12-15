@@ -12,8 +12,14 @@ enum Command {
     SaveAs,
     New,
     Reading,
-    Lab,
+    Fix,
+    Check(&'static str),
+    Trim(u8),
+    ClearHighlights,
+    CancelRequest,
+    SignIn,
     ShowOverflow,
+    ClearOverflow,
     Drafts,
     Copy,
     Export,
@@ -26,6 +32,7 @@ enum Command {
     GeistSans,
     GeistSerif,
     Menlo,
+    Width(typography::PageWidth),
 }
 
 struct Entry {
@@ -73,6 +80,97 @@ const ENTRIES: &[Entry] = &[
         shortcut: "",
     },
     Entry {
+        command: Command::Fix,
+        label: "Fix punctuation and typos",
+        detail: "Lab · correct the draft in place",
+        aliases: "lab spelling grammar typo proofread",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Check("weak"),
+        label: "Mark the weakest sentences",
+        detail: "Lab · highlight in the draft, run again to hide",
+        aliases: "lab check highlight",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Check("long"),
+        label: "Mark sentences that run long",
+        detail: "Lab · highlight in the draft, run again to hide",
+        aliases: "lab check highlight length",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Check("convoluted"),
+        label: "Mark convoluted sentences",
+        detail: "Lab · highlight in the draft, run again to hide",
+        aliases: "lab check highlight complex clarity",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Check("tone"),
+        label: "Mark words that don’t fit the tone",
+        detail: "Lab · highlight in the draft, run again to hide",
+        aliases: "lab check highlight voice",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Check("filler"),
+        label: "Mark hedges and filler",
+        detail: "Lab · highlight in the draft, run again to hide",
+        aliases: "lab check highlight wordy",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Trim(10),
+        label: "Slight trim (~10%)",
+        detail: "Lab · shorten the current draft",
+        aliases: "lab trim tighten shorten cut",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Trim(20),
+        label: "Tighten more (~20%)",
+        detail: "Lab · shorten the current draft",
+        aliases: "lab trim tighten shorten cut",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Trim(30),
+        label: "Even sharper (~30%)",
+        detail: "Lab · shorten the current draft",
+        aliases: "lab trim tighten shorten cut",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Trim(50),
+        label: "Cut in half (~50%)",
+        detail: "Lab · shorten the current draft",
+        aliases: "lab trim tighten shorten cut",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::ClearHighlights,
+        label: "Remove all highlights",
+        detail: "Clear every Lab mark from this draft",
+        aliases: "lab annotation clear marks",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::CancelRequest,
+        label: "Cancel AI request",
+        detail: "Stop the suggestion or Lab task in progress",
+        aliases: "stop abort lab",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::SignIn,
+        label: "Sign in with ChatGPT",
+        detail: "Connect your writing partner for suggestions and the Lab",
+        aliases: "login account auth",
+        shortcut: "",
+    },
+    Entry {
         command: Command::Open,
         label: "Open file…",
         detail: "Open a local text or Markdown file",
@@ -108,17 +206,17 @@ const ENTRIES: &[Entry] = &[
         shortcut: "⇧⌘R",
     },
     Entry {
-        command: Command::Lab,
-        label: "Open Lab",
-        detail: "Check and tighten your writing",
-        aliases: "mark weakest long convoluted tone filler trim",
-        shortcut: "",
-    },
-    Entry {
         command: Command::ShowOverflow,
         label: "Toggle Overflow",
         detail: "Show or hide passages set aside",
         aliases: "stash panel",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::ClearOverflow,
+        label: "Clear Overflow",
+        detail: "Empty this draft’s Overflow, ⌥⌘Z restores it",
+        aliases: "stash empty delete erase saved alternatives",
         shortcut: "",
     },
     Entry {
@@ -203,6 +301,34 @@ const ENTRIES: &[Entry] = &[
         label: "Font: Menlo",
         detail: "Write with the original monospace font",
         aliases: "typeface typography mono appearance",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Width(typography::PageWidth::Narrow),
+        label: "Page width: Narrow",
+        detail: "View · about 60 characters",
+        aliases: "measure column line length layout view",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Width(typography::PageWidth::Medium),
+        label: "Page width: Medium",
+        detail: "View · about 75 characters, the default",
+        aliases: "measure column line length layout view",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Width(typography::PageWidth::Wide),
+        label: "Page width: Wide",
+        detail: "View · about 90 characters",
+        aliases: "measure column line length layout view",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Width(typography::PageWidth::Full),
+        label: "Page width: Full width",
+        detail: "View · fill the window",
+        aliases: "measure column line length layout view",
         shortcut: "",
     },
 ];
@@ -343,11 +469,29 @@ impl Verso {
             Command::SaveAs => self.save_file_as(&SaveAs, window, cx),
             Command::New => self.new_draft(&NewDraft, window, cx),
             Command::Reading => self.toggle_reading(&ToggleReading, window, cx),
-            Command::Lab => {
-                self.lab_open = false;
-                self.toggle_lab(&ToggleLab, window, cx);
+            Command::Fix => self.run_lab("fix", None, cx),
+            Command::Check(task) => self.run_lab(task, None, cx),
+            Command::Trim(reduction) => self.run_lab("trim", Some(reduction), cx),
+            Command::ClearHighlights => self.clear_lab_highlights(cx),
+            Command::CancelRequest => {
+                if self.pending.is_some() || self.signing_in {
+                    self.send(json!({"id":"cancel","method":"cancel"}));
+                } else {
+                    self.status = "Nothing to cancel.".into();
+                }
+            }
+            Command::SignIn => {
+                if self.signed_in {
+                    self.status = "ChatGPT is already connected.".into();
+                } else if !self.signing_in {
+                    self.signing_in = true;
+                    // The suggestions panel holds the sign-in reply field, if one is needed.
+                    self.context_open = true;
+                    self.send(json!({"id":"login","method":"login"}));
+                }
             }
             Command::ShowOverflow => self.toggle_stash(&ToggleStash, window, cx),
+            Command::ClearOverflow => self.clear_overflow(cx),
             Command::Drafts => {
                 self.drafts_open = false;
                 self.toggle_drafts(&ToggleDrafts, window, cx);
@@ -360,6 +504,7 @@ impl Verso {
             Command::GeistSans => self.use_geist_sans(&UseGeistSans, window, cx),
             Command::GeistSerif => self.use_geist_serif(&UseGeistSerif, window, cx),
             Command::Menlo => self.use_menlo(&UseMenlo, window, cx),
+            Command::Width(width) => self.set_page_width(width, cx),
             Command::Copy => self.export(cx),
             Command::Export => self.export_file(&ExportFile, window, cx),
             Command::Undo => self.undo_operation(&UndoOperation, window, cx),
@@ -373,7 +518,8 @@ impl Verso {
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0xf5f3ef8c))
+            // GPUI has no backdrop blur; a dense paper wash gives a frosted look instead.
+            .bg(rgba(0xf5f5f5d9))
             .flex()
             .justify_center()
             .items_start()
@@ -392,8 +538,6 @@ impl Verso {
                     .flex_shrink_0()
                     .max_w(relative(0.9))
                     .bg(rgb(PAPER))
-                    .border_1()
-                    .border_color(rgb(RULE))
                     .rounded(px(RADIUS + 6.))
                     .shadow_lg()
                     .overflow_hidden()
@@ -405,8 +549,6 @@ impl Verso {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .border_b_1()
-                            .border_color(rgb(LINE))
                             .child(kbd("⌘K"))
                             .child(
                                 div().flex_1().child(
@@ -449,10 +591,21 @@ impl Verso {
                                     _ => None,
                                 };
                                 let on = position == self.palette_index;
-                                let hint = if font == Some(self.library.writing_font) {
-                                    "✓"
-                                } else {
-                                    entry.shortcut
+                                let draft = self.library.draft();
+                                let busy = |task: &str, reduction: Option<u8>| {
+                                    self.pending.as_ref().is_some_and(|p| {
+                                        p.task.as_deref() == Some(task) && p.reduction == reduction
+                                    })
+                                };
+                                let hint = match command {
+                                    _ if font == Some(self.library.writing_font) => "✓",
+                    Command::Width(width) if width == self.library.page_width => "✓",
+                                    Command::Fix if busy("fix", None) => "◌",
+                                    Command::Check(task) if busy(task, None) => "◌",
+                                    Command::Check(task) if draft.lab_check_visible(task) => "✓ shown",
+                                    Command::Check(task) if draft.has_lab_check(task) => "○ hidden",
+                                    Command::Trim(r) if busy("trim", Some(r)) => "◌",
+                                    _ => entry.shortcut,
                                 };
                                 div()
                                     .id(("command", index))
@@ -494,7 +647,7 @@ impl Verso {
                                                 div()
                                                     .text_size(px(11.))
                                                     .text_color(if on {
-                                                        rgba(0xf5f3efa6)
+                                                        rgba(0xf5f5f5a6)
                                                     } else {
                                                         rgb(MUTED)
                                                     })
@@ -509,7 +662,7 @@ impl Verso {
                                                 .px(px(6.))
                                                 .border_1()
                                                 .border_color(if on {
-                                                    rgba(0xf5f3ef59)
+                                                    rgba(0xf5f5f559)
                                                 } else {
                                                     rgb(LINE)
                                                 })
@@ -520,20 +673,7 @@ impl Verso {
                                     })
                             })),
                     )
-                    .child(
-                        div()
-                            .px(px(16.))
-                            .py(px(9.))
-                            .flex()
-                            .gap_4()
-                            .border_t_1()
-                            .border_color(rgb(LINE))
-                            .text_size(px(11.))
-                            .text_color(rgb(MUTED))
-                            .child("↑↓ choose")
-                            .child("↩ run")
-                            .child("esc close"),
-                    ),
+
             )
     }
 }
@@ -555,6 +695,8 @@ mod tests {
         assert!(commands("stash").contains(&Command::ShowOverflow));
         assert!(commands("markdown preview").contains(&Command::Reading));
         assert!(commands("this-command-does-not-exist").is_empty());
+        assert!(commands("trim").contains(&Command::Trim(50)));
+        assert!(commands("lab").contains(&Command::Check("filler")));
         assert_eq!(commands("").len(), ENTRIES.len());
     }
 

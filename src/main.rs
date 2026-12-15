@@ -8,6 +8,7 @@ mod markdown_support;
 mod markdown_view;
 mod markers;
 mod typography;
+mod updater;
 mod workspace;
 
 use document::{Draft, Library, Pending, byte_from_utf16, passage_range};
@@ -21,16 +22,17 @@ use serde_json::{Value, json};
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 // House palette, from the brand engine (design/brand-engine).
-const PAPER: u32 = 0xf5f3ef;
-const PANEL: u32 = 0xf1efe9;
-const INK: u32 = 0x24201a;
-const MUTED: u32 = 0x877f71;
+// Neutral greys only: no warm paper or brown ink.
+const PAPER: u32 = 0xf5f5f5;
+const PANEL: u32 = 0xf0f0f0;
+const INK: u32 = 0x222222;
+const MUTED: u32 = 0x808080;
 /// Hairlines: ink at 13% over paper.
-const LINE: u32 = 0xdcd9d3;
+const LINE: u32 = 0xdadada;
 /// Stronger rules and control outlines: ink at 28% over paper.
-const RULE: u32 = 0xbbb8b3;
+const RULE: u32 = 0xb8b8b8;
 /// Hover wash: ink at 5% over paper.
-const TINT: u32 = 0xebe8e3;
+const TINT: u32 = 0xe9e9e9;
 /// Alternatives: underline, dots and the current-choice marker.
 const SIGNAL: u32 = 0x969696;
 const ERROR: u32 = 0xb4553f;
@@ -56,7 +58,6 @@ actions!(
         RemoveHighlight,
         MoveToOverflow,
         WritingActions,
-        ToggleLab,
         UseGeistSans,
         UseGeistSerif,
         UseMenlo,
@@ -64,9 +65,21 @@ actions!(
         KeepAlternative,
         ZoomIn,
         ZoomOut,
-        ResetZoom
+        ResetZoom,
+        PageNarrow,
+        PageMedium,
+        PageWide,
+        PageFull,
+        ClearRecent
     ]
 );
+
+/// Open the file at this position of File → Open Recent.
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, Action)]
+#[action(namespace = verso, no_json)]
+struct OpenRecent {
+    index: usize,
+}
 
 fn pill(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
@@ -126,7 +139,6 @@ struct Verso {
     context_open: bool,
     stash_open: bool,
     drafts_open: bool,
-    lab_open: bool,
     saving_file: bool,
     markdown: markdown_support::MarkdownDocument,
     status: String,
@@ -136,6 +148,9 @@ struct Verso {
     signing_in: bool,
     auth_prompt: Option<String>,
     agent: Option<agent::Agent>,
+    /// A newer release, once the background check finds one.
+    update: Option<updater::Release>,
+    updating: bool,
     pending: Option<Pending>,
     history: Vec<Library>,
     _subscriptions: Vec<Subscription>,
@@ -169,6 +184,55 @@ impl Verso {
     fn reset_zoom(&mut self, _: &ResetZoom, _: &mut Window, cx: &mut Context<Self>) {
         self.zoom(0, cx);
     }
+    fn clear_overflow(&mut self, cx: &mut Context<Self>) {
+        let mut cleared = self.library.draft().clone();
+        if !cleared.clear_overflow() {
+            self.status = "Overflow is already empty.".into();
+        } else {
+            self.checkpoint();
+            *self.library.draft_mut() = cleared;
+            self.persist();
+            self.status = "Overflow cleared. ⌥⌘Z brings it back.".into();
+        }
+        cx.notify();
+    }
+    /// Download and install the newer release, then relaunch into it.
+    fn install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(release) = self.update.clone() else {
+            return;
+        };
+        if self.updating {
+            return;
+        }
+        self.persist();
+        self.updating = true;
+        self.status = format!("Downloading Verso {}…", release.version);
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { updater::install(&release) })
+                .await;
+            let _ = view.update(cx, |this, cx| match result {
+                Ok(bundle) => {
+                    this.persist();
+                    // Reopen once this process has exited and released the library lock.
+                    let _ = std::process::Command::new("/bin/sh")
+                        .arg("-c")
+                        .arg("sleep 1; /usr/bin/open \"$0\"")
+                        .arg(bundle)
+                        .spawn();
+                    cx.quit();
+                }
+                Err(error) => {
+                    this.updating = false;
+                    this.status = format!("Update failed: {error}");
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
     fn toggle_stash(&mut self, _: &ToggleStash, _: &mut Window, cx: &mut Context<Self>) {
         self.stash_open = !self.stash_open;
         cx.notify();
@@ -188,7 +252,6 @@ impl Verso {
         self.context_open = true;
         self.stash_open = false;
         self.drafts_open = false;
-        self.lab_open = false;
         cx.defer_in(window, |this, window, cx| {
             this.alternative
                 .update(cx, |input, cx| input.focus(window, cx));
@@ -200,7 +263,6 @@ impl Verso {
         self.context_open = true;
         self.stash_open = false;
         self.drafts_open = false;
-        self.lab_open = false;
         if self.signed_in {
             self.explore(&Explore, window, cx);
         } else {
@@ -351,13 +413,12 @@ impl Verso {
         }
         if event.keystroke.key == "escape"
             && !event.keystroke.modifiers.modified()
-            && (self.context_open || self.stash_open || self.drafts_open || self.lab_open)
+            && (self.context_open || self.stash_open || self.drafts_open)
         {
             self.context_open = false;
             self.stash_open = false;
             self.drafts_open = false;
-            self.lab_open = false;
-            window.prevent_default();
+                window.prevent_default();
             cx.stop_propagation();
             cx.notify();
             return;
@@ -412,7 +473,6 @@ impl Verso {
             self.context_open = false;
         }
         self.drafts_open = false;
-        self.lab_open = false;
         cx.notify();
     }
     fn new(
@@ -446,6 +506,8 @@ impl Verso {
         });
         let title = cx.new(|cx| {
             InputState::new(window, cx)
+                // Long titles wrap instead of scrolling out of view; Return still ends the title.
+                .auto_grow(1, 4)
                 .default_value(library.draft().title.clone())
                 .placeholder("Untitled")
         });
@@ -459,7 +521,7 @@ impl Verso {
         let auth_reply =
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste callback URL if needed"));
         let command_query =
-            cx.new(|cx| InputState::new(window, cx).placeholder("What do you want to do?"));
+            cx.new(|cx| InputState::new(window, cx));
         let mut subscriptions = vec![
             cx.subscribe_in(&command_query, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -478,12 +540,25 @@ impl Verso {
                     cx.notify();
                 }
             }),
-            cx.subscribe_in(&title, window, |this, input, event, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    this.checkpoint();
-                    this.library.draft_mut().title = input.read(cx).value().to_string();
-                    this.persist();
-                    cx.notify();
+            cx.subscribe_in(&title, window, |this, input, event, window, cx| {
+                match event {
+                    InputEvent::PressEnter { .. } => {
+                        this.editor.update(cx, |editor, cx| editor.focus(window, cx));
+                    }
+                    InputEvent::Change => {
+                        let value = input.read(cx).value().to_string();
+                        if value.contains(['\n', '\r']) {
+                            // A title is one line: Return or a pasted line break never splits it.
+                            let single = value.replace(['\n', '\r'], " ").trim_end().to_string();
+                            input.update(cx, |input, cx| input.set_value(single, window, cx));
+                            return;
+                        }
+                        this.checkpoint();
+                        this.library.draft_mut().title = value;
+                        this.persist();
+                        cx.notify();
+                    }
+                    _ => {}
                 }
             }),
             cx.subscribe_in(&alternative, window, |this, _, event, window, cx| {
@@ -529,8 +604,32 @@ impl Verso {
             }
         })
         .detach();
+        // Look for a newer release shortly after launch, then every six hours.
+        cx.spawn_in(window, async move |view, cx| {
+            let mut delay = Duration::from_secs(5);
+            loop {
+                cx.background_executor().timer(delay).await;
+                delay = Duration::from_secs(6 * 60 * 60);
+                let found = cx.background_executor().spawn(async { updater::check() }).await;
+                if view
+                    .update(cx, |this, cx| {
+                        if let Ok(release) = found {
+                            if !this.updating && this.update != release {
+                                this.update = release;
+                                cx.notify();
+                            }
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let pending = library.pending.clone();
         let markdown = markdown_support::MarkdownDocument::parse(&library.draft().text);
+        cx.set_menus(app_menus(&library.recent_files));
         Self {
             focus_handle,
             library,
@@ -550,7 +649,6 @@ impl Verso {
             context_open: false,
             stash_open: false,
             drafts_open: false,
-            lab_open: false,
             saving_file: false,
             markdown,
             status,
@@ -560,6 +658,8 @@ impl Verso {
             signing_in: false,
             auth_prompt: None,
             agent,
+            update: None,
+            updating: false,
             pending,
             history: vec![],
             _subscriptions: subscriptions,
@@ -947,7 +1047,7 @@ fn main() {
         theme.colors.foreground = rgb(INK).into();
         theme.colors.muted_foreground = rgb(MUTED).into();
         theme.colors.caret = rgb(INK).into();
-        theme.colors.selection = rgba(0x24201a24).into();
+        theme.colors.selection = rgba(0x22222224).into();
         theme.colors.border = rgb(LINE).into();
         theme.colors.input = rgb(RULE).into();
         theme.colors.ring = rgb(SIGNAL).into();
@@ -974,62 +1074,7 @@ fn main() {
             }
         })
         .detach();
-        cx.set_menus(vec![
-            Menu {
-                name: "Verso".into(),
-                items: vec![MenuItem::action("Quit Verso", Quit)],
-            },
-            Menu {
-                name: "File".into(),
-                items: vec![
-                    MenuItem::action("New Draft", NewDraft),
-                    MenuItem::action("Open Text or Markdown…", ImportFile),
-                    MenuItem::separator(),
-                    MenuItem::action("Save", Save),
-                    MenuItem::action("Save As…", SaveAs),
-                    MenuItem::action("Export Markdown…", ExportFile),
-                ],
-            },
-            Menu {
-                name: "Edit".into(),
-                items: vec![
-                    MenuItem::action("Undo", gpui_component::input::Undo),
-                    MenuItem::action("Redo", gpui_component::input::Redo),
-                    MenuItem::separator(),
-                    MenuItem::action("Cut", gpui_component::input::Cut),
-                    MenuItem::action("Copy", gpui_component::input::Copy),
-                    MenuItem::action("Paste", gpui_component::input::Paste),
-                    MenuItem::action("Select All", gpui_component::input::SelectAll),
-                    MenuItem::separator(),
-                    MenuItem::action("Undo Writing Action", UndoOperation),
-                ],
-            },
-            Menu {
-                name: "Writing".into(),
-                items: vec![
-                    MenuItem::action("Suggest Alternatives", Explore),
-                    MenuItem::action("Command Palette…", WritingActions),
-                    MenuItem::action("Read / Edit", ToggleReading),
-                    MenuItem::Submenu(Menu {
-                        name: "Font".into(),
-                        items: vec![
-                            MenuItem::action("Newsreader", UseNewsreader),
-                            MenuItem::action("Geist Sans", UseGeistSans),
-                            MenuItem::action("Geist Serif", UseGeistSerif),
-                            MenuItem::action("Menlo", UseMenlo),
-                        ],
-                    }),
-                    MenuItem::separator(),
-                    MenuItem::action("Zoom In", ZoomIn),
-                    MenuItem::action("Zoom Out", ZoomOut),
-                    MenuItem::action("Actual Size", ResetZoom),
-                    MenuItem::separator(),
-                    MenuItem::action("Open / Close Lab", ToggleLab),
-                    MenuItem::action("Open / Close Overflow", ToggleStash),
-                    MenuItem::action("Open / Close Drafts", ToggleDrafts),
-                ],
-            },
-        ]);
+        cx.set_menus(app_menus(&[]));
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -1054,4 +1099,105 @@ fn main() {
         .expect("Could not open Verso window");
         cx.activate(true);
     });
+}
+
+/// The app menu bar; File → Open Recent lists `recent`.
+fn app_menus(recent: &[PathBuf]) -> Vec<Menu> {
+    vec![
+        Menu {
+            name: "Verso".into(),
+            items: vec![MenuItem::action("Quit Verso", Quit)],
+        },
+        Menu {
+            name: "File".into(),
+            items: vec![
+                MenuItem::action("New Draft", NewDraft),
+                MenuItem::action("Open Text or Markdown…", ImportFile),
+                MenuItem::Submenu(Menu {
+                    name: "Open Recent".into(),
+                    items: recent_items(recent),
+                }),
+                MenuItem::separator(),
+                MenuItem::action("Save", Save),
+                MenuItem::action("Save As…", SaveAs),
+                MenuItem::action("Export Markdown…", ExportFile),
+            ],
+        },
+        Menu {
+            name: "Edit".into(),
+            items: vec![
+                MenuItem::action("Undo", gpui_component::input::Undo),
+                MenuItem::action("Redo", gpui_component::input::Redo),
+                MenuItem::separator(),
+                MenuItem::action("Cut", gpui_component::input::Cut),
+                MenuItem::action("Copy", gpui_component::input::Copy),
+                MenuItem::action("Paste", gpui_component::input::Paste),
+                MenuItem::action("Select All", gpui_component::input::SelectAll),
+                MenuItem::separator(),
+                MenuItem::action("Undo Writing Action", UndoOperation),
+            ],
+        },
+        Menu {
+            name: "Writing".into(),
+            items: vec![
+                MenuItem::action("Suggest Alternatives", Explore),
+                MenuItem::action("Command Palette…", WritingActions),
+                MenuItem::action("Read / Edit", ToggleReading),
+                MenuItem::Submenu(Menu {
+                    name: "Font".into(),
+                    items: vec![
+                        MenuItem::action("Newsreader", UseNewsreader),
+                        MenuItem::action("Geist Sans", UseGeistSans),
+                        MenuItem::action("Geist Serif", UseGeistSerif),
+                        MenuItem::action("Menlo", UseMenlo),
+                    ],
+                }),
+            ],
+        },
+        Menu {
+            name: "View".into(),
+            items: vec![
+                MenuItem::Submenu(Menu {
+                    name: "Page Width".into(),
+                    items: vec![
+                        MenuItem::action("Narrow", PageNarrow),
+                        MenuItem::action("Medium", PageMedium),
+                        MenuItem::action("Wide", PageWide),
+                        MenuItem::action("Full Width", PageFull),
+                    ],
+                }),
+                MenuItem::separator(),
+                MenuItem::action("Zoom In", ZoomIn),
+                MenuItem::action("Zoom Out", ZoomOut),
+                MenuItem::action("Actual Size", ResetZoom),
+                MenuItem::separator(),
+                MenuItem::action("Open / Close Overflow", ToggleStash),
+                MenuItem::action("Open / Close Drafts", ToggleDrafts),
+            ],
+        },
+    ]
+}
+
+fn recent_items(recent: &[PathBuf]) -> Vec<MenuItem> {
+    let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut items: Vec<MenuItem> = recent
+        .iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let file = name(path);
+            // Same file name twice: add the folder so the entries can be told apart.
+            let label = if recent.iter().filter(|p| name(p) == file).count() > 1 {
+                let folder = path.parent().map(|p| name(&p.to_path_buf())).unwrap_or_default();
+                format!("{file} — {folder}")
+            } else {
+                file
+            };
+            MenuItem::action(label, OpenRecent { index })
+        })
+        .collect();
+    if !items.is_empty() {
+        items.push(MenuItem::separator());
+    }
+    items.push(MenuItem::action("Clear Menu", ClearRecent));
+    items
 }
