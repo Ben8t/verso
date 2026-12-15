@@ -70,7 +70,8 @@ actions!(
         PageMedium,
         PageWide,
         PageFull,
-        ClearRecent
+        ClearRecent,
+        ShowRelease
     ]
 );
 
@@ -1068,6 +1069,12 @@ fn main() {
             KeyBinding::new("cmd-0", ResetZoom, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &ShowRelease, cx| {
+            cx.open_url(&format!(
+                "https://github.com/Ben8t/verso/releases/tag/v{}",
+                updater::CURRENT
+            ))
+        });
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -1106,7 +1113,12 @@ fn app_menus(recent: &[PathBuf]) -> Vec<Menu> {
     vec![
         Menu {
             name: "Verso".into(),
-            items: vec![MenuItem::action("Quit Verso", Quit)],
+            items: vec![
+                // The running version; opens its release notes.
+                MenuItem::action(format!("Verso {}", updater::CURRENT), ShowRelease),
+                MenuItem::separator(),
+                MenuItem::action("Quit Verso", Quit),
+            ],
         },
         Menu {
             name: "File".into(),
