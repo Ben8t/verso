@@ -33,6 +33,11 @@ enum Command {
     GeistSerif,
     Menlo,
     Width(typography::PageWidth),
+    Margin,
+    RefreshMargin,
+    MarginSettings,
+    Settings,
+    Sources,
 }
 
 struct Entry {
@@ -78,6 +83,41 @@ const ENTRIES: &[Entry] = &[
         detail: "Clear Lab marks from this passage",
         aliases: "annotation clear",
         shortcut: "",
+    },
+    Entry {
+        command: Command::Margin,
+        label: "Margin: show / hide",
+        detail: "Editorial notes and related reading beside the page",
+        aliases: "margin ambient notes sources related reading panel",
+        shortcut: "⇧⌘M",
+    },
+    Entry {
+        command: Command::RefreshMargin,
+        label: "Margin: refresh",
+        detail: "Read the draft again now",
+        aliases: "margin reload rerun notes sources",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::MarginSettings,
+        label: "Margin settings…",
+        detail: "Model and pause before Margin reads",
+        aliases: "margin model preferences delay pause",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Sources,
+        label: "Sources…",
+        detail: "Connect any MCP server for Margin",
+        aliases: "margin mcp sources servers connect import claude sign in",
+        shortcut: "",
+    },
+    Entry {
+        command: Command::Settings,
+        label: "Settings…",
+        detail: "Writing, Margin, sources, account and updates",
+        aliases: "preferences options configure",
+        shortcut: "⌘,",
     },
     Entry {
         command: Command::Fix,
@@ -508,6 +548,16 @@ impl Verso {
             Command::Copy => self.export(cx),
             Command::Export => self.export_file(&ExportFile, window, cx),
             Command::Undo => self.undo_operation(&UndoOperation, window, cx),
+            Command::Margin => self.toggle_margin(&ToggleMargin, window, cx),
+            Command::RefreshMargin => {
+                if !self.library.margin_open {
+                    self.toggle_margin(&ToggleMargin, window, cx);
+                }
+                self.refresh_margin();
+            }
+            Command::MarginSettings => self.open_settings(settings::SettingsTab::Margin, cx),
+            Command::Sources => self.open_settings(settings::SettingsTab::Sources, cx),
+            Command::Settings => self.open_settings_action(&OpenSettings, window, cx),
         }
         cx.notify();
     }
@@ -600,6 +650,7 @@ impl Verso {
                                 let hint = match command {
                                     _ if font == Some(self.library.writing_font) => "✓",
                     Command::Width(width) if width == self.library.page_width => "✓",
+                                    Command::Margin if self.library.margin_open => "✓ ⇧⌘M",
                                     Command::Fix if busy("fix", None) => "◌",
                                     Command::Check(task) if busy(task, None) => "◌",
                                     Command::Check(task) if draft.lab_check_visible(task) => "✓ shown",
@@ -660,12 +711,7 @@ impl Verso {
                                                 .font_family(typography::INTERFACE)
                                                 .text_size(px(10.5))
                                                 .px(px(6.))
-                                                .border_1()
-                                                .border_color(if on {
-                                                    rgba(0xf5f5f559)
-                                                } else {
-                                                    rgb(LINE)
-                                                })
+                                                .bg(if on { rgba(0xf5f5f526) } else { rgb(TINT).into() })
                                                 .rounded(px(RADIUS * 0.6))
                                                 .text_color(rgb(if on { PAPER } else { MUTED }))
                                                 .child(hint),
@@ -697,6 +743,9 @@ mod tests {
         assert!(commands("this-command-does-not-exist").is_empty());
         assert!(commands("trim").contains(&Command::Trim(50)));
         assert!(commands("lab").contains(&Command::Check("filler")));
+        assert!(commands("mcp").contains(&Command::Sources));
+        assert!(commands("preferences").contains(&Command::Settings));
+        assert_eq!(commands("margin")[0], Command::Margin);
         assert_eq!(commands("").len(), ENTRIES.len());
     }
 

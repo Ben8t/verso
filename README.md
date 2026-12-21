@@ -40,6 +40,8 @@ Signing is ad-hoc unless `VERSO_SIGN_IDENTITY` is set. Notarization is not inclu
 | ⌘⇧R | Read / edit |
 | ⌘+ / ⌘− / ⌘0 | Zoom |
 | ⌘⌥Z | Undo a writing action |
+| ⇧⌘M | Show / hide Margin |
+| ⌘, | Settings |
 
 ## Writing partner and Lab
 
@@ -50,7 +52,18 @@ The Lab is in ⌘K:
 - Five marking checks (weakest, long, convoluted sentences; off-tone words; hedges and filler) highlight passages. Run a check again to hide or show its highlights.
 - **Fix punctuation and typos** and four trims (~10%, ~20%, ~30%, ~50%) rewrite the draft as it is now. **⌥⌘Z** restores the previous text.
 
-Pi Durable handles inference, retries, and recovery, with one SQLite conversation per draft. If the draft changes during a request, results go to Overflow instead of replacing text. The agent has no filesystem or shell tools. Draft text leaves the Mac only when you ask for AI help.
+Pi Durable handles inference, retries, and recovery, with one SQLite conversation per draft. If the draft changes during a request, results go to Overflow instead of replacing text. The agent has no filesystem or shell tools. Draft text leaves the Mac only when you ask for AI help, or while Margin is open.
+
+## Margin and sources
+
+**Margin** (⇧⌘M, or **Margin** in the status bar) reads along as you write. When you pause, it shows a one-line gist of your argument, a few editorial notes tied to paragraphs (§1, §2…), and **From your sources**: related items, with links, found in the MCP servers you connected. Alternatives and Overflow open beside it.
+
+- **Sources** are any MCP servers: a URL (Streamable HTTP, with OAuth sign-in when the server asks for it) or a local command. Add them in **Settings → Sources** (⌘,): paste a URL or a command, or **Import from Claude** (Claude Desktop and Claude Code configs). They're stored in `mcp.json` in the data folder, in Claude Desktop's format. Sign-in tokens live in the Keychain under `app.verso.mcp`.
+- Margin uses only a source's **read** tools; it never creates, changes or sends anything. The model decides which sources fit what you're writing, with at most three tool calls a run. An item is shown only if it came back from a source during that run.
+- **Model:** Margin has its own model, `gpt-6-luna` by default. Pick another in Settings → Margin, or set `VERSO_MARGIN_MODEL`.
+- **Privacy:** while Margin is open, your draft goes to the Margin model, which may send short queries to the sources marked *Use in Margin*. Close Margin and nothing is sent. Nothing from Margin is stored on disk.
+
+Set `VERSO_DEBUG=1` to log helper requests to stderr.
 
 ## Storage and code
 
@@ -62,7 +75,10 @@ The library is `~/Library/Application Support/Verso/library.json`, written atomi
 - `src/files.rs`, `src/file_actions.rs`: Open, Save, recent files
 - `src/markdown_support.rs`, `src/markdown_view.rs`: Markdown mapping and reading view
 - `src/updater.rs`: release check and in-place update
+- `src/margin.rs`: Margin panel, its model and sources sections, and when Margin reads
+- `src/settings.rs`: Settings (⌘,): Writing, Margin, Sources, Account and About tabs
 - `agent/`: OAuth, Keychain, and the Pi Durable runtime
+- `agent/margin.ts`, `agent/mcp/`: Margin runs, the MCP client, source OAuth, `mcp.json`
 
 ```sh
 cargo test --locked && npm run check && npm test

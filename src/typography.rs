@@ -116,7 +116,7 @@ impl Verso {
         self.set_writing_font(WritingFont::Menlo, cx);
     }
 
-    fn set_writing_font(&mut self, font: WritingFont, cx: &mut Context<Self>) {
+    pub(crate) fn set_writing_font(&mut self, font: WritingFont, cx: &mut Context<Self>) {
         if self.library.writing_font != font {
             self.library.writing_font = font;
             self.persist();

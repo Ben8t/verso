@@ -72,6 +72,15 @@ pub struct Library {
     /// Files opened most recently first, for File → Open Recent.
     #[serde(default)]
     pub recent_files: Vec<std::path::PathBuf>,
+    /// Margin stays open across launches once the writer opens it.
+    #[serde(default)]
+    pub margin_open: bool,
+    /// The Margin model chosen in Margin settings; None follows the default.
+    #[serde(default)]
+    pub margin_model: Option<String>,
+    /// How long Margin waits after the last edit, in milliseconds.
+    #[serde(default = "default_margin_pause")]
+    pub margin_pause_ms: u32,
     pub version: u32,
     pub active: usize,
     pub drafts: Vec<Draft>,
@@ -125,12 +134,20 @@ impl Default for Library {
             text_scale: 1.,
             page_width: Default::default(),
             recent_files: vec![],
+            margin_open: false,
+            margin_model: None,
+            margin_pause_ms: DEFAULT_MARGIN_PAUSE_MS,
             version: 1,
             active: 0,
             drafts: vec![draft],
             pending: None,
         }
     }
+}
+
+pub const DEFAULT_MARGIN_PAUSE_MS: u32 = 1800;
+fn default_margin_pause() -> u32 {
+    DEFAULT_MARGIN_PAUSE_MS
 }
 
 fn unit_scale() -> f32 {
