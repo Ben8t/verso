@@ -7,9 +7,17 @@ import { promisify } from "node:util";
 import { createModels, type Credential, type CredentialStore } from "@earendil-works/pi-ai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openRuntime, isLabTask } from "./runtime.ts";
+import { runMargin } from "./margin.ts";
+import { ConfigStore } from "./mcp/config.ts";
+import { SourceManager } from "./mcp/manager.ts";
+import { KeychainSecrets, MemorySecrets } from "./mcp/keychain.ts";
 
 const exec = promisify(execFile);
-const emit = (value: object) => process.stdout.write(JSON.stringify(value) + "\n");
+const debug = process.env.VERSO_DEBUG ? (...parts: unknown[]) => process.stderr.write(`[helper] ${parts.map(p => typeof p === "string" ? p : JSON.stringify(p)).join(" ")}\n`) : () => {};
+const emit = (value: object) => {
+  if ("id" in value) debug("reply", (value as { id: unknown }).id, "error" in value ? (value as { error: unknown }).error : "ok");
+  process.stdout.write(JSON.stringify(value) + "\n");
+};
 // One app process owns this store. OAuth refresh is serialized with login/logout.
 class KeychainStore implements CredentialStore {
   private queue: Promise<unknown> = Promise.resolve();
@@ -43,8 +51,28 @@ let login: AbortController | undefined;
 const prompts = new Map<string, (value: string) => void>();
 let generating = false;
 
+// Margin: its own model, its own run, never behind the writing lock.
+const MARGIN_DEFAULT = "gpt-6-luna";
+const modelIds = catalog.map(m => m.id);
+function marginModel(requested: unknown) {
+  const env = process.env.VERSO_MARGIN_MODEL;
+  if (env) return env;
+  if (typeof requested === "string" && modelIds.includes(requested)) return requested;
+  return modelIds.includes(MARGIN_DEFAULT) ? MARGIN_DEFAULT : modelIds.find(id => id.includes("luna")) ?? preferred!;
+}
+let margin: AbortController | undefined;
+const sources = new SourceManager({
+  config: new ConfigStore(join(directory, "mcp.json")),
+  secrets: process.env.VERSO_MCP_SECRETS === "memory" ? new MemorySecrets() : new KeychainSecrets(),
+  onChange: servers => emit({ event: "sources", servers }),
+  openUrl: url => { emit({ event: "auth_url", url: url.toString() }); emit({ event: "notice", message: "Finish signing in to the source in your browser" }); },
+});
+const sourcesStarted = sources.start().catch(error => emit({ event: "notice", message: `Sources could not start: ${error instanceof Error ? error.message : String(error)}` }));
+const sourceId = (request: any) => { if (typeof request.serverId !== "string") throw new Error("Invalid source"); return request.serverId as string; };
+
 async function handle(request: any) {
   const id = request.id;
+  debug("request", request.method, id);
   try {
     switch (request.method) {
       case "status": emit({ id, result: { signedIn: !!(await models.checkAuth("openai-codex")), model: preferred } }); break;
@@ -90,6 +118,32 @@ async function handle(request: any) {
         } finally { generating = false; }
         break;
       }
+      case "sources.list": await sourcesStarted; emit({ id, result: { servers: sources.views(), models: modelIds, defaultModel: MARGIN_DEFAULT, envModel: process.env.VERSO_MARGIN_MODEL ?? null, configError: sources.configError ?? null, configFile: join(directory, "mcp.json") } }); break;
+      case "sources.add": await sourcesStarted; if (typeof request.input !== "string") throw new Error("Paste a server URL or a command"); emit({ id, result: { server: await sources.add(request.input) } }); break;
+      case "sources.update": emit({ id, result: { server: await sources.update(sourceId(request), { enabled: typeof request.enabled === "boolean" ? request.enabled : undefined }) } }); break;
+      case "sources.remove": await sources.remove(sourceId(request)); emit({ id, result: {} }); break;
+      case "sources.sign_in": await sources.signIn(sourceId(request)); emit({ id, result: {} }); break;
+      case "sources.sign_in_cancel": sources.cancelSignIn(typeof request.serverId === "string" ? request.serverId : undefined); emit({ id, result: {} }); break;
+      case "sources.sign_out": await sources.signOut(sourceId(request)); emit({ id, result: {} }); break;
+      case "sources.reload": await sources.reload(); emit({ id, result: {} }); break;
+      case "sources.import_candidates": emit({ id, result: { candidates: (await sources.candidates()).map(({ entry: _, ...c }) => c) } }); break;
+      case "sources.import": if (typeof request.key !== "string") throw new Error("Invalid source"); emit({ id, result: { server: await sources.import(request.key) } }); break;
+      case "margin": {
+        if (typeof request.text !== "string" || !request.text.trim() || request.text.length > 200000 || !Number.isInteger(request.paragraph)) throw new Error("Invalid Margin request");
+        margin?.abort();
+        const controller = new AbortController();
+        margin = controller;
+        try {
+          if (!(await models.checkAuth("openai-codex"))) throw new Error("Sign in with ChatGPT to use Margin");
+          await sourcesStarted;
+          await sources.settled();
+          if (controller.signal.aborted) throw new Error("cancelled");
+          const result = await runMargin({ models, model: { provider: "openai-codex", modelId: marginModel(request.model) }, sources, text: request.text, paragraph: request.paragraph, signal: controller.signal, requestId: String(id) });
+          emit({ id, result: { margin: result } });
+        } finally { if (margin === controller) margin = undefined; }
+        break;
+      }
+      case "margin.cancel": margin?.abort(); emit({ id, result: {} }); break;
       default: throw new Error("Unknown agent method");
     }
   } catch (error) { emit({ id, error: error instanceof Error ? error.message : String(error) }); }
@@ -97,5 +151,5 @@ async function handle(request: any) {
 
 const input = createInterface({ input: process.stdin });
 input.on("line", line => { try { void handle(JSON.parse(line)); } catch { emit({error:"Invalid JSON request"}); } });
-input.on("close", async () => { login?.abort(); await Promise.all([...runtimes.values()].map(r => r.close())); process.exit(0); });
+input.on("close", async () => { login?.abort(); margin?.abort(); await Promise.all([...runtimes.values()].map(r => r.close())); await sources.close().catch(() => {}); process.exit(0); });
 emit({ event: "ready" });

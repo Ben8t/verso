@@ -1,7 +1,7 @@
 use crate::*;
 
 /// Width of the alternatives and Overflow panels, and of each paper margin.
-const SIDE_PANEL: f32 = 300.;
+pub(crate) const SIDE_PANEL: f32 = 300.;
 const DRAFTS_PANEL: f32 = 248.;
 /// Text column: about 58 characters of Newsreader at 19px.
 /// Space between the window (or an open panel) and the page.
@@ -36,11 +36,10 @@ impl Verso {
             .absolute()
             .top_0()
             .bottom_0()
-            .right_0()
+            .right(px(self.panel_right))
             .w(px(SIDE_PANEL))
             .bg(rgb(PANEL))
-            .border_l_1()
-            .border_color(rgb(LINE))
+            .shadow(panel_shadow(-1.))
             .pt(px(18.))
             .pb(px(18.))
             .flex()
@@ -64,26 +63,27 @@ impl Verso {
                             })),
                     ),
             )
-            .child(
-                // The passage the alternatives replace, so the target is never a guess.
+            // The passage the alternatives replace, so the target is never a guess. Once
+            // alternatives exist, the "Current" one already shows it: no repetition.
+            .when(group.is_none(), |this| this.child(
                 div()
                     .mx(px(18.))
-                    .pl(px(12.))
-                    .py(px(2.))
-                    .border_l_2()
-                    .border_color(rgb(SIGNAL))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(RADIUS))
+                    .bg(rgb(TINT))
                     .max_h(px(160.))
                     .overflow_hidden()
                     .font_family(reading)
                     .text_size(px(15.))
                     .line_height(relative(1.42))
-                    .text_color(rgb(if group.is_some() { MUTED } else { INK }))
+                    .text_color(rgb(INK))
                     .child(if selected.trim().is_empty() {
                         "Place the caret in a word or select a passage.".to_string()
                     } else {
                         selected
                     }),
-            )
+            ))
             .child(
                 div()
                     .id("context-scroll")
@@ -113,9 +113,7 @@ impl Verso {
                                     .size(px(7.))
                                     .flex_shrink_0()
                                     .rounded_full()
-                                    .border_1()
-                                    .border_color(rgb(SIGNAL))
-                                    .when(on, |this| this.bg(rgb(SIGNAL))),
+                                    .bg(rgb(if on { SIGNAL } else { LINE })),
                             )
                             .child(
                                 div()
@@ -144,15 +142,12 @@ impl Verso {
                                                         .id(("keep-choice", slot))
                                                         .px(px(7.))
                                                         .rounded(px(RADIUS * 0.6))
-                                                        .border_1()
-                                                        .border_color(rgb(RULE))
+                                                        .bg(rgb(TINT))
                                                         .text_size(px(10.5))
                                                         .line_height(relative(1.6))
                                                         .cursor_pointer()
                                                         .hover(|s| {
-                                                            s.bg(rgb(INK))
-                                                                .text_color(rgb(PAPER))
-                                                                .border_color(rgb(INK))
+                                                            s.bg(rgb(INK)).text_color(rgb(PAPER))
                                                         })
                                                         .child("Keep")
                                                         .on_click(cx.listener(move |s, _, w, cx| {
@@ -166,15 +161,12 @@ impl Verso {
                             .on_click(cx.listener(move |s, _, w, cx| s.choose_slot(&id, slot, w, cx)))
                     }))
                     .child(
-                        div()
+                        field()
                             .mx(px(8.))
                             .mt_3()
-                            .pb(px(6.))
                             .flex()
                             .items_center()
                             .gap_2()
-                            .border_b_1()
-                            .border_color(rgb(RULE))
                             .child(
                                 div().flex_1().child(
                                     Input::new(&self.alternative)
@@ -212,10 +204,7 @@ impl Verso {
                     .flex_col()
                     .gap_2()
                     .child(
-                        div()
-                            .pb(px(6.))
-                            .border_b_1()
-                            .border_color(rgb(LINE))
+                        field()
                             .child(
                                 Input::new(&self.instruction)
                                     .appearance(false)
@@ -245,8 +234,7 @@ impl Verso {
                                 div()
                                     .text_size(px(10.5))
                                     .px(px(6.))
-                                    .border_1()
-                                    .border_color(rgba(0xf5f5f559))
+                                    .bg(rgba(0xf5f5f526))
                                     .rounded(px(RADIUS * 0.6))
                                     .child("⌘↩"),
                             )
@@ -259,7 +247,7 @@ impl Verso {
                                 if self.signing_in {
                                     "Finish in browser…"
                                 } else {
-                                    "Sign in with ChatGPT ↗"
+                                    "Sign in with ChatGPT"
                                 },
                             )
                             .px_0()
@@ -327,8 +315,7 @@ impl Verso {
             .left_0()
             .w(px(DRAFTS_PANEL))
             .bg(rgb(PANEL))
-            .border_r_1()
-            .border_color(rgb(LINE))
+            .shadow(panel_shadow(1.))
             .pt(px(18.))
             .flex()
             .flex_col()
@@ -426,8 +413,6 @@ impl Verso {
                 div()
                     .px(px(10.))
                     .py(px(10.))
-                    .border_t_1()
-                    .border_color(rgb(LINE))
                     .flex()
                     .flex_col()
                     .child(
@@ -460,11 +445,10 @@ impl Verso {
             .absolute()
             .top_0()
             .bottom_0()
-            .right_0()
+            .right(px(self.panel_right))
             .w(px(SIDE_PANEL))
             .bg(rgb(PANEL))
-            .border_l_1()
-            .border_color(rgb(LINE))
+            .shadow(panel_shadow(-1.))
             .pt(px(18.))
             .pb(px(18.))
             .flex()
@@ -759,6 +743,16 @@ impl Verso {
                         )
                     })
                     .child(
+                        pill("margin", "Margin")
+                            .py_1()
+                            .px_2()
+                            .text_size(px(11.5))
+                            .text_color(rgb(if self.library.margin_open { INK } else { MUTED }))
+                            .on_click(
+                                cx.listener(|s, _, w, cx| s.toggle_margin(&ToggleMargin, w, cx)),
+                            ),
+                    )
+                    .child(
                         pill("read", if self.reading { "Edit" } else { "Read" })
                             .py_1()
                             .px_2()
@@ -768,13 +762,27 @@ impl Verso {
                             ),
                     )
                     .child(
-                        pill("copy", "Copy ↗")
+                        pill("copy", "Copy")
                             .py_1()
                             .px_2()
                             .text_size(px(11.5))
                             .on_click(cx.listener(|s, _, _, cx| s.export(cx))),
                     ),
             )
+    }
+}
+
+/// Below this window width, Alternatives and Overflow cover Margin instead of pushing the page further in.
+const ROOM_FOR_TWO_PANELS: f32 = 1240.;
+
+/// Right offset of Alternatives/Overflow, and the width the open right panels take from the page.
+pub(crate) fn panel_layout(window_width: f32, margin_open: bool, transient_open: bool) -> (f32, f32) {
+    match (margin_open, transient_open) {
+        (false, false) => (0., 0.),
+        (false, true) => (0., SIDE_PANEL),
+        (true, false) => (0., SIDE_PANEL),
+        (true, true) if window_width >= ROOM_FOR_TWO_PANELS => (SIDE_PANEL, 2. * SIDE_PANEL),
+        (true, true) => (0., SIDE_PANEL),
     }
 }
 
@@ -792,7 +800,13 @@ fn group_thousands(n: usize) -> String {
 }
 
 impl Render for Verso {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (panel_right, page_right) = panel_layout(
+            f32::from(window.viewport_size().width),
+            self.library.margin_open,
+            self.stash_open || self.context_open,
+        );
+        self.panel_right = panel_right;
         if self.markdown.source != self.library.draft().text {
             self.markdown = markdown_support::MarkdownDocument::parse(&self.library.draft().text);
         }
@@ -839,6 +853,8 @@ impl Render for Verso {
             .on_action(cx.listener(Self::zoom_in))
             .on_action(cx.listener(Self::zoom_out))
             .on_action(cx.listener(Self::reset_zoom))
+            .on_action(cx.listener(Self::toggle_margin))
+            .on_action(cx.listener(Self::open_settings_action))
             .child(self.top_bar(cx))
             .child(
                 div()
@@ -850,11 +866,7 @@ impl Render for Verso {
                         div()
                             .size_full()
                             .pl(px(if self.drafts_open { DRAFTS_PANEL + PAGE_MARGIN } else { PAGE_MARGIN }))
-                            .pr(px(if self.stash_open || self.context_open {
-                                SIDE_PANEL + PAGE_MARGIN
-                            } else {
-                                PAGE_MARGIN
-                            }))
+                            .pr(px(page_right + PAGE_MARGIN))
                             .pt(px(64.))
                             .pb_4()
                             .child(
@@ -914,14 +926,31 @@ impl Render for Verso {
                             ),
                     )
                     .when(self.drafts_open, |this| this.child(self.drafts_panel(cx)))
+                    .when(self.library.margin_open, |this| this.child(self.margin_panel(cx)))
                     .when(self.stash_open, |this| this.child(self.stash_panel(cx)))
                     .when(self.context_open && !self.stash_open, |this| {
                         this.child(self.context_panel(cx))
                     }),
             )
             .child(self.status_bar(cx))
+            .when_some(self.settings_tab, |this, tab| this.child(self.settings_sheet(tab, cx)))
             .when(self.palette_open, |this| {
                 this.child(self.command_palette(cx))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SIDE_PANEL, panel_layout};
+
+    #[test]
+    fn margin_keeps_the_right_edge_and_other_panels_open_beside_it() {
+        assert_eq!(panel_layout(1400., false, false), (0., 0.));
+        assert_eq!(panel_layout(1400., false, true), (0., SIDE_PANEL));
+        assert_eq!(panel_layout(1400., true, false), (0., SIDE_PANEL));
+        assert_eq!(panel_layout(1400., true, true), (SIDE_PANEL, 2. * SIDE_PANEL));
+        // Narrow window: Alternatives covers Margin rather than squeezing the page.
+        assert_eq!(panel_layout(1100., true, true), (0., SIDE_PANEL));
     }
 }

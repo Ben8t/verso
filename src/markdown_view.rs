@@ -211,8 +211,8 @@ impl Verso {
                                 return div()
                                     .my_4()
                                     .w(px(48.))
-                                    .border_t_1()
-                                    .border_color(rgb(RULE))
+                                    .h(px(1.))
+                                    .bg(rgb(RULE))
                                     .into_any_element();
                             }
                             let mut highlights: Vec<_> = block
@@ -262,7 +262,7 @@ impl Verso {
                                 }))
                                 .text_size(px(size))
                                 .when(block.quote, |this| {
-                                    this.border_l_2().border_color(rgb(RULE)).pl_3().italic()
+                                    this.bg(rgb(PANEL)).rounded_md().px_3().py_2().italic()
                                 })
                                 .when(block.depth > 0, |this| {
                                     this.child(
@@ -285,14 +285,12 @@ impl Verso {
                                         .when(block.kind == Kind::Code, |this| {
                                             this.font_family(typography::INTERFACE)
                                                 .bg(rgb(PANEL))
-                                                .border_1()
-                                                .border_color(rgb(LINE))
                                                 .rounded_md()
                                                 .px_3()
                                                 .py_2()
                                         })
                                         .when(block.kind == Kind::TableRow, |this| {
-                                            this.border_b_1().border_color(rgb(LINE)).py_1()
+                                            this.py_1()
                                         })
                                         .child(text)
                                         .child(self.markdown_markers(index, block, layout, cx)),

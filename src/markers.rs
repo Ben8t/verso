@@ -78,12 +78,11 @@ pub fn alternative_markers(
                         } else {
                             rgba(0x969696b3)
                         };
+                        // Filled dots only: the current take is darker, the others light.
                         let paint = if dot == group.active {
                             fill(dot_bounds, color)
                         } else {
-                            fill(dot_bounds, transparent_black())
-                                .border_color(color)
-                                .border_widths(px(0.8))
+                            fill(dot_bounds, rgba(0x96969659))
                         };
                         window.paint_quad(paint.corner_radii(diameter / 2.));
                     }

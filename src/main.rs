@@ -4,9 +4,11 @@ mod document;
 mod file_actions;
 mod files;
 mod lab;
+mod margin;
 mod markdown_support;
 mod markdown_view;
 mod markers;
+mod settings;
 mod typography;
 mod updater;
 mod workspace;
@@ -71,7 +73,9 @@ actions!(
         PageWide,
         PageFull,
         ClearRecent,
-        ShowRelease
+        ShowRelease,
+        ToggleMargin,
+        OpenSettings
     ]
 );
 
@@ -107,6 +111,20 @@ fn label(text: &str) -> Div {
         .text_color(rgb(MUTED))
         .child(text.to_uppercase())
 }
+/// Verso draws no borders: panels lift off the page with a soft shadow.
+/// `toward` is -1. for a panel on the right (shadow falls left), 1. for one on the left.
+fn panel_shadow(toward: f32) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: hsla(0., 0., 0., 0.07),
+        offset: point(px(4. * toward), px(0.)),
+        blur_radius: px(18.),
+        spread_radius: px(0.),
+    }]
+}
+/// A text field: a soft fill instead of an outline or underline.
+fn field() -> Div {
+    div().px(px(8.)).py(px(5.)).rounded(px(RADIUS * 0.6)).bg(rgb(TINT))
+}
 /// A keyboard hint chip, e.g. ⌘K.
 fn kbd(keys: impl Into<SharedString>) -> Div {
     div()
@@ -114,8 +132,7 @@ fn kbd(keys: impl Into<SharedString>) -> Div {
         .text_size(px(10.5))
         .line_height(relative(1.4))
         .px(px(6.))
-        .border_1()
-        .border_color(rgb(LINE))
+        .bg(rgb(TINT))
         .rounded(px(RADIUS * 0.6))
         .text_color(rgb(MUTED))
         .child(keys.into())
@@ -153,6 +170,15 @@ struct Verso {
     update: Option<updater::Release>,
     updating: bool,
     pending: Option<Pending>,
+    margin: margin::MarginState,
+    source_input: Entity<InputState>,
+    clear_source_input: bool,
+    /// The open Settings tab, if Settings is open.
+    settings_tab: Option<settings::SettingsTab>,
+    /// The writing model the helper reports, for Settings.
+    writing_model: Option<String>,
+    /// Right offset of Alternatives and Overflow: beside Margin when there is room.
+    panel_right: f32,
     history: Vec<Library>,
     _subscriptions: Vec<Subscription>,
     _lock: std::fs::File,
@@ -414,6 +440,17 @@ impl Verso {
         }
         if event.keystroke.key == "escape"
             && !event.keystroke.modifiers.modified()
+            && self.settings_tab.is_some()
+        {
+            self.settings_tab = None;
+            window.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        // Margin stays: Esc closes only the panels that open for a moment.
+        if event.keystroke.key == "escape"
+            && !event.keystroke.modifiers.modified()
             && (self.context_open || self.stash_open || self.drafts_open)
         {
             self.context_open = false;
@@ -523,6 +560,9 @@ impl Verso {
             cx.new(|cx| InputState::new(window, cx).placeholder("Paste callback URL if needed"));
         let command_query =
             cx.new(|cx| InputState::new(window, cx));
+        let source_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Paste a server URL or the command that starts it")
+        });
         let mut subscriptions = vec![
             cx.subscribe_in(&command_query, window, |this, _, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -537,6 +577,7 @@ impl Verso {
                     this.library
                         .draft_mut()
                         .edit(input.read(cx).value().to_string());
+                    this.margin_edited();
                     this.persist();
                     cx.notify();
                 }
@@ -560,6 +601,11 @@ impl Verso {
                         cx.notify();
                     }
                     _ => {}
+                }
+            }),
+            cx.subscribe_in(&source_input, window, |this, _, event, _, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add_source(cx);
                 }
             }),
             cx.subscribe_in(&alternative, window, |this, _, event, window, cx| {
@@ -662,6 +708,12 @@ impl Verso {
             update: None,
             updating: false,
             pending,
+            margin: Default::default(),
+            source_input,
+            clear_source_input: false,
+            panel_right: 0.,
+            settings_tab: None,
+            writing_model: None,
             history: vec![],
             _subscriptions: subscriptions,
             _lock: lock,
@@ -734,15 +786,21 @@ impl Verso {
             .map(|a| a.events.try_iter().collect())
             .unwrap_or_default();
         for event in events {
+            if self.margin_event(&event, cx) {
+                cx.notify();
+                continue;
+            }
             match event["event"].as_str() {
                 Some("ready") => {
                     self.send(json!({"id":"status","method":"status"}));
+                    self.send(json!({"id":"sources:list","method":"sources.list"}));
                     if let Some(pending) = &self.pending {
                         self.send(pending.request());
                     }
                 }
                 Some("disconnected") => {
                     self.agent = None;
+                    self.margin.request = None;
                     self.pending = None;
                     self.signing_in = false;
                     self.status="The writing partner stopped. Your draft is saved; restart Verso to reconnect.".into();
@@ -766,6 +824,9 @@ impl Verso {
                             self.signing_in = false;
                             self.auth_prompt = None;
                         }
+                    }
+                    if let Some(model) = event["result"]["model"].as_str() {
+                        self.writing_model = Some(model.to_string());
                     }
                     if let Some(signed) = event["result"]["signedIn"].as_bool() {
                         self.signed_in = signed;
@@ -811,6 +872,11 @@ impl Verso {
             }
             cx.notify();
         }
+        if std::mem::take(&mut self.clear_source_input) {
+            self.source_input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.margin_tick(cx);
         if self.editor.read(cx).focus_handle(cx).is_focused(window) && !self.reading {
             let old = self.selected.clone();
             self.capture(window, cx);
@@ -883,6 +949,11 @@ impl Verso {
                 }
             }
             previous.writing_font = self.library.writing_font;
+            previous.margin_open = self.library.margin_open;
+            previous.margin_model = self.library.margin_model.clone();
+            previous.margin_pause_ms = self.library.margin_pause_ms;
+            previous.page_width = self.library.page_width;
+            previous.text_scale = self.library.text_scale;
             self.library = previous;
             self.sync_editor(window, cx);
         }
@@ -1049,8 +1120,9 @@ fn main() {
         theme.colors.muted_foreground = rgb(MUTED).into();
         theme.colors.caret = rgb(INK).into();
         theme.colors.selection = rgba(0x22222224).into();
-        theme.colors.border = rgb(LINE).into();
-        theme.colors.input = rgb(RULE).into();
+        // No borders anywhere, component library included.
+        theme.colors.border = transparent_black();
+        theme.colors.input = transparent_black();
         theme.colors.ring = rgb(SIGNAL).into();
         theme.font_family = typography::INTERFACE.into();
         cx.bind_keys([
@@ -1067,6 +1139,8 @@ fn main() {
             KeyBinding::new("cmd-+", ZoomIn, None),
             KeyBinding::new("cmd--", ZoomOut, None),
             KeyBinding::new("cmd-0", ResetZoom, None),
+            KeyBinding::new("cmd-shift-m", ToggleMargin, None),
+            KeyBinding::new("cmd-,", OpenSettings, None),
         ]);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.on_action(|_: &ShowRelease, cx| {
@@ -1116,6 +1190,8 @@ fn app_menus(recent: &[PathBuf]) -> Vec<Menu> {
             items: vec![
                 // The running version; opens its release notes.
                 MenuItem::action(format!("Verso {}", updater::CURRENT), ShowRelease),
+                MenuItem::separator(),
+                MenuItem::action("Settings…", OpenSettings),
                 MenuItem::separator(),
                 MenuItem::action("Quit Verso", Quit),
             ],
@@ -1185,6 +1261,7 @@ fn app_menus(recent: &[PathBuf]) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Open / Close Overflow", ToggleStash),
                 MenuItem::action("Open / Close Drafts", ToggleDrafts),
+                MenuItem::action("Show / Hide Margin", ToggleMargin),
             ],
         },
     ]
